@@ -7,17 +7,19 @@
  const live=row=>row.expires===null||row.expires>Date.now();
  const visible=()=>feed?.items.filter(live)||[];
  const pad=n=>String(n).padStart(2,'0');
- function china(ms,dateOnly=false){
+ function china(ms,dateOnly=false,seconds=false){
    const d=new Date(ms+8*3600000);
    const year=d.getUTCFullYear(),now=new Date(Date.now()+8*3600000);
    return (year===now.getUTCFullYear()?'':year+'/')+pad(d.getUTCMonth()+1)+'/'+pad(d.getUTCDate())+
-     (dateOnly?'':' '+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes()));
+     (dateOnly?'':' '+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+
+       (seconds&&d.getUTCSeconds()?':'+pad(d.getUTCSeconds()):''));
  }
  function deadline(row){
-   if(row.expires===null)return '时效未核实';
-   // BetterGI reports only a calendar date. Its exclusive bound is the next midnight in China.
-   const dateOnly=row.uncertain&&row.source==='BetterGI'&&(row.expires+8*3600000)%86400000===0;
-   return china(row.expires-(dateOnly?1:0),dateOnly)+' 截止'+(row.uncertain?'（待核实）':'');
+   if(row.expires===null)return '-';
+   // A day-only end is exclusive at the next midnight in China. Older
+   // BetterGI replies did not include an explicit precision flag.
+   const dateOnly=row.dateOnly??(row.uncertain&&row.source==='BetterGI'&&(row.expires+8*3600000)%86400000===0);
+   return china(row.expires-(dateOnly?1:0),dateOnly,true)+' 截止'+(row.uncertain?'（待核实）':'');
  }
  function status(){
    if(pending)return feed?.items.length?'正在刷新，显示上次结果':'正在获取兑换码';
@@ -33,7 +35,7 @@
  }
  // One anonymous lookup for the game on screen. A drawer can join it, but
  // a stale response can never paint another game's page or mark it read.
- const notices=new Map(),nearWindow=86400000;
+ const notices=new Map(),nearWindow=86400000,pollPeriod=15*60000;
  const current=()=>state.pane==='events'?state.eventGame:state.pane==='home'&&!state.wall?state.g:'';
  const near=(row,now)=>!row.uncertain&&row.expires!=null&&row.expires>now&&row.expires-now<=nearWindow;
  const storage=key=>'lacr.gifts.seen.v1.'+key;
@@ -46,7 +48,7 @@
        if(Array.isArray(saved))seen=new Map(saved.slice(-512).filter(v=>Array.isArray(v)&&
          typeof v[0]==='string'&&Number.isSafeInteger(v[1])));
      }catch{}
-     notices.set(key,{seen,items:[],last:0});
+     notices.set(key,{seen,items:[],last:0,status:'',reconnect:false});
    }
    return notices.get(key);
  }
@@ -94,7 +96,10 @@
  function remember(key,result){
    const entry=notice(key);
    if(result)entry.items=result.items;
-   entry.last=Date.now();
+   const now=Date.now();
+   entry.last=result?.status==='cached'&&result.updated>0?Math.min(now,result.updated):now;
+   entry.status=result?.status||'error';
+   entry.reconnect=false;
    badge();
  }
  function endProbe(){
@@ -103,10 +108,30 @@
    desktop()?.removeEventListener('message',onProbe);
    background=null;
  }
+ function completeProbe(key,result){
+   endProbe();
+   if(current()!==key){sync();return}
+   if(opened()&&key===game&&!pending){
+     // Preserve copy feedback and focus for codes which survived a refresh.
+     // A poll with identical rows only needs to update the small status line.
+     const previous=feed?.items||[];
+     if(result){
+       const ids=new Map(previous.map(row=>[row.code,row.id]));
+       for(const row of result.items)row.id=ids.get(row.code)||row.id;
+       feed=result;
+     }else feed={status:'error',items:previous,updated:feed?.updated||0};
+     if(feedback&&!feed.items.some(row=>row.id===feedback.id))feedback=null;
+     const stamp=layer.querySelector('.giftHeading [role=status]');
+     if(stamp&&previous.length&&JSON.stringify(previous)===JSON.stringify(feed.items))
+       stamp.textContent=status();
+     else paint();
+     expire();
+   }
+   remember(key,result);sync();
+ }
  function onProbe({data}){
    if(!background||data?.type!=='gifts'||data.key!==background.key||data.serial!==background.id)return;
-   endProbe();
-   remember(data.key,parse(data));sync();
+   completeProbe(data.key,parse(data));
  }
  function sync(){
    const key=current(),host=desktop();
@@ -114,18 +139,18 @@
      endProbe();clearTimeout(dwell);dwell=null;watch=key;
    }
    badge();
-   if(!host||!keys.includes(key)||dwell||background||opened()||document.hidden)return;
+   if(!host||!keys.includes(key)||dwell||background||pending||document.hidden||opened()&&game!==key)return;
    const entry=notice(key);
-   const delay=Math.max(1500,Math.min(900000,entry.last+900000-Date.now()));
+   const interval=entry.reconnect?3100:['offline','error'].includes(entry.status)?60000:pollPeriod;
+   const delay=Math.max(1500,Math.min(interval,entry.last+interval-Date.now()));
    dwell=setTimeout(()=>{
      dwell=null;
-     if(current()!==key||document.hidden||opened())return;
+     if(current()!==key||document.hidden||pending||opened()&&game!==key)return;
      const id=++serial;
-     background={key,id,timer:setTimeout(()=>{endProbe();remember(key,null);sync()},30000)};
+     background={key,id,timer:setTimeout(()=>completeProbe(key,null),30000)};
      host.addEventListener('message',onProbe);
-     try{host.postMessage('gifts:'+key+':'+id)}
-     catch{endProbe();remember(key,null)}
-     if(!background)sync();
+     try{host.postMessage('gifts:'+key+':'+id+(entry.reconnect?':refresh':''))}
+     catch{completeProbe(key,null)}
    },delay);
  }
  function line(row){
@@ -189,7 +214,7 @@
    if(result)feed=result;
    else feed={status:'error',items:feed?.items||[],updated:feed?.updated||0};
    feedback=null;
-   paint();expire();remember(game,result);
+   paint();expire();remember(game,result);sync();
  }
  function parse(data){
    if(!['ok','cached','offline','partial'].includes(data.status)||!Array.isArray(data.items)||
@@ -208,7 +233,7 @@
    finish(parse(data));
  }
  function request(key,force=false){
-   const host=desktop(),join=!force&&background?.key===key?background.id:0;
+   const host=desktop(),join=background?.key===key?background.id:0;
    clearTimeout(dwell);dwell=null;
    endProbe();clearTimeout(requestTimer);
    if(!force){
@@ -264,8 +289,19 @@
    }
    return true;
  }
- function resume(){expire();sync()}
+ function resume(event){
+   const key=current();
+   if(keys.includes(key)){
+     const entry=notice(key);
+     if(event.type==='online'&&['offline','partial','error'].includes(entry.status))entry.reconnect=true;
+     if(document.hidden||entry.reconnect||entry.last&&Date.now()-entry.last>=pollPeriod){
+       clearTimeout(dwell);dwell=null;
+     }
+   }
+   expire();sync();
+ }
  document.addEventListener('visibilitychange',resume);
  window.addEventListener('focus',resume);
+ window.addEventListener('online',resume);
  window.lacrGifts={panel:content,action,close,sync};
 })();

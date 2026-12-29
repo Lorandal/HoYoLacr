@@ -12,7 +12,7 @@ namespace Lacr;
 internal sealed partial class GiftCodes
 {
     internal static async Task<List<GiftCode>> Lists(string game,Func<string,CancellationToken,Task<string>> get,
-        DateTimeOffset now,CancellationToken ct)
+        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)
     {
         ct.ThrowIfCancellationRequested();
         var (primary,mirror)=game switch
@@ -29,7 +29,7 @@ internal sealed partial class GiftCodes
             ct.ThrowIfCancellationRequested();
             string body=await get(url,ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            try{return Feeds.ParseList(body,game,now,ct);}
+            try{return Feeds.ParseList(body,game,now,ct,retainEnds);}
             catch(JsonException ex){throw new InvalidDataException("兑换码清单格式有变。",ex);}
         }
         try{return await Read(primary).ConfigureAwait(false);}
@@ -42,7 +42,7 @@ internal sealed partial class GiftCodes
     }
 
     internal static async Task<List<GiftCode>> CommunityCodes(string game,Func<string,CancellationToken,Task<string>> get,
-        DateTimeOffset now,CancellationToken ct)
+        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)
     {
         ct.ThrowIfCancellationRequested();
         string url=game switch
@@ -55,7 +55,7 @@ internal sealed partial class GiftCodes
         if(url=="")return [];
         string page=await get(url,ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        try{return Feeds.ParsePanel(page,url,now,ct);}
+        try{return Feeds.ParsePanel(page,url,now,ct,retainEnds);}
         catch(Exception ex) when(ex is XmlException or RegexMatchTimeoutException)
         {throw new InvalidDataException("国服兑换码页面格式有变。",ex);}
     }
@@ -78,6 +78,8 @@ internal sealed partial class GiftCodes
     private static class Feeds
     {
         private static readonly TimeSpan China=TimeSpan.FromHours(8);
+        // March7th uses this exact instant for its ongoing list. Other dates, years and feeds are independent.
+        private static readonly DateTimeOffset MarchPlaceholder=new(2099,12,31,23,59,59,China);
         private static readonly TimeSpan Limit=TimeSpan.FromMilliseconds(250);
         private static readonly Regex OtherRegion=new(
             @"国际|國際|海外|外服|台服|港澳|日服|韩服|美服|欧服|亚服|东南亚|全球服|非国服|渠道服|测试服|体验服|先行服|内测|保密|Global|Overseas|Beta|\b(?:OS|US|EU|JP|KR|TW|SEA|Asia)\b|星穹铁道|绝区零",
@@ -113,16 +115,21 @@ internal sealed partial class GiftCodes
             return required?throw new InvalidDataException():"";
         }
 
-        private static DateTimeOffset? Deadline(string text)
+        private static Cutoff Deadline(string text,bool chinaClock=false)
         {
-            if(text=="")return null;
+            if(text=="")return default;
+            if(DateOnly.TryParseExact(text,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day))
+                return Cutoff.Day(day);
+            if(chinaClock&&DateTime.TryParseExact(text,["yyyy-MM-dd HH:mm","yyyy-MM-dd HH:mm:ss"],
+                CultureInfo.InvariantCulture,DateTimeStyles.None,out var local))
+                return new(new DateTimeOffset(local,China));
             if(!DateTimeOffset.TryParseExact(text,["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK","yyyy-MM-dd'T'HH:mm:ssK"],
                 CultureInfo.InvariantCulture,DateTimeStyles.None,out var value)||
                 !(text.EndsWith('Z')||text.Length>=25&&text[^6] is '+' or '-'))throw new InvalidDataException("兑换码到期时间异常。");
-            return value.Year>=2099?null:value;
+            return new(value);
         }
 
-        internal static List<GiftCode> ParseList(string body,string game,DateTimeOffset now,CancellationToken ct)
+        internal static List<GiftCode> ParseList(string body,string game,DateTimeOffset now,CancellationToken ct,bool retainEnds)
         {
             if(body.Length>512*1024)throw new InvalidDataException();
             using var doc=JsonDocument.Parse(body,new JsonDocumentOptions{MaxDepth=8,AllowDuplicateProperties=false});
@@ -137,8 +144,9 @@ internal sealed partial class GiftCodes
                 {
                     if(Field(row,"server",true)!="cn")continue;
                     var end=Deadline(Field(row,"expires_at"));
-                    if(end<=now)continue;
-                    result.Add(new(Code(Field(row,"code",true)),"三月七助手",end,uncertain:end==null));
+                    if(end.End==MarchPlaceholder)end=default;
+                    result.Add(new(Code(Field(row,"code",true)),"三月七助手",end.End,
+                        uncertain:end.End==null||end.DayOnly,dateOnly:end.DayOnly));
                     continue;
                 }
 
@@ -156,26 +164,18 @@ internal sealed partial class GiftCodes
                         CultureInfo.InvariantCulture,DateTimeStyles.None,out var local))throw new InvalidDataException();
                     if(new DateTimeOffset(local,China)>now)continue;
                 }
-                DateTimeOffset? cutoff=null;
-                string valid=Field(row,"valid");
-                if(valid!="")
-                {
-                    if(!DateOnly.TryParseExact(valid,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day))
-                        throw new InvalidDataException();
-                    // Exclusive next-day boundary for filtering, never a reported time of day.
-                    if(day.Year<2099)cutoff=new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue),China);
-                    if(cutoff<=now)continue;
-                }
+                var cutoff=Deadline(Field(row,"valid"),true);
                 string reward=Reward(Field(row,"content").Replace('*','×'));
                 if(reward!=""&&codes.GetArrayLength()>1)reward="整组共 "+reward;
                 foreach(var code in codes.EnumerateArray())
                 {
                     if(code.ValueKind!=JsonValueKind.String)throw new InvalidDataException();
-                    result.Add(new(Code(code.GetString()),"BetterGI",cutoff,reward,true));
+                    result.Add(new(Code(code.GetString()),"BetterGI",cutoff.End,reward,
+                        cutoff.End==null||cutoff.DayOnly,dateOnly:cutoff.DayOnly));
                 }
             }
             ct.ThrowIfCancellationRequested();
-            return result.DistinctBy(x=>x.code,StringComparer.OrdinalIgnoreCase).ToList();
+            return DistinctCodes(result,now,retainEnds);
         }
 
         private static readonly Regex Ignored=new(@"<!--.*?-->|<script\b.*?</script\s*>|<style\b.*?</style\s*>|<template\b.*?</template\s*>",
@@ -187,7 +187,7 @@ internal sealed partial class GiftCodes
         private static bool Has(XElement el,string name)=>((string?)el.Attribute("class"))?.Split((char[]?)null,
             StringSplitOptions.RemoveEmptyEntries).Contains(name)==true;
 
-        internal static List<GiftCode> ParsePanel(string page,string url,DateTimeOffset now,CancellationToken ct)
+        internal static List<GiftCode> ParsePanel(string page,string url,DateTimeOffset now,CancellationToken ct,bool retainEnds)
         {
             if(page.Length>512*1024)throw new InvalidDataException();
             // Never render or run HTML. Accept a single well-formed CN section for the requested game.
@@ -214,19 +214,29 @@ internal sealed partial class GiftCodes
             {
                 ct.ThrowIfCancellationRequested();
                 if(row.Name!="div"||!Has(row,"code-row"))throw new InvalidDataException();
-                if(Has(row,"is-expired")||row.Descendants("span").Any(x=>Has(x,"expired-tag")&&x.Attribute("hidden")==null))continue;
+                bool closed=Has(row,"is-expired")||row.Descendants("span").Any(x=>Has(x,"expired-tag")&&x.Attribute("hidden")==null);
+                if(closed&&!retainEnds)continue;
                 var end=Deadline((string?)row.Attribute("data-expires")??"");
-                if(end<=now)continue;
+                // Only a visible, dedicated cutoff tag may supplement a missing attribute.
+                if(end.End==null)
+                {
+                    var dates=row.Descendants("span").Where(x=>Has(x,"tag")&&!x.HasElements&&x.Attribute("hidden")==null)
+                        .Select(x=>Regex.Match(x.Value.Trim(),@"\A截止\s*[：:]?\s*(20[0-9]{2}-.+)\z",RegexOptions.None,Limit))
+                        .Where(x=>x.Success).Select(x=>Deadline(x.Groups[1].Value,true)).Distinct().ToArray();
+                    if(dates.Length>1)throw new InvalidDataException();
+                    if(dates.Length==1)end=dates[0];
+                }
+                if(closed&&(end.End==null||end.End>now))continue;
                 string code=Code((string?)row.Attribute("data-code-row"));
                 if(row.Descendants("div").Where(x=>Has(x,"code")).ToArray() is not [var label]||
                    label.HasElements||label.Value.Trim()!=code||row.Descendants("button").Attributes("data-code").Any(a=>a.Value!=code))
                     throw new InvalidDataException();
                 string reward=Reward(row.Descendants("div").FirstOrDefault(x=>Has(x,"rewards"))?.Value??"");
-                bool uncertain=end==null||row.Descendants("span").Any(x=>Has(x,"unverified"));
-                result.Add(new(code,"Gachage",end,reward,uncertain));
+                bool uncertain=end.End==null||end.DayOnly||row.Descendants("span").Any(x=>Has(x,"unverified"));
+                result.Add(new(code,"Gachage",end.End,reward,uncertain,dateOnly:end.DayOnly));
             }
             ct.ThrowIfCancellationRequested();
-            return result.DistinctBy(x=>x.code,StringComparer.OrdinalIgnoreCase).ToList();
+            return DistinctCodes(result,now,retainEnds);
         }
     }
 }

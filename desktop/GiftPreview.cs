@@ -73,7 +73,7 @@ internal sealed partial class GiftCodes
         var live=index.At("live");
         if(start>now||live.Num("remain")>0)return [];
         var end=Preview.Deadline(index.At("template"),start);
-        if(end<=now)return [];
+        if(end.End<=now||end.From>now)return [];
         string version=live.Str("code_ver");
         if(!Regex.IsMatch(version,@"\A[a-zA-Z0-9._-]{1,80}\z"))throw new InvalidDataException();
         var data=await Read($"https://api-takumi-static.mihoyo.com/event/miyolive/refreshCode?version={version}&time={now.ToUnixTimeSeconds()}",
@@ -97,7 +97,7 @@ internal sealed partial class GiftCodes
                 if(release>0&&release<start.ToUnixTimeSeconds())throw new InvalidDataException("兑换码早于当前场次。");
                 if(release>now.ToUnixTimeSeconds())continue;
             }
-            if(seen.Add(code))result.Add(new(code,"米游社前瞻",end,Preview.Plain(row.Str("title"))));
+            if(seen.Add(code))result.Add(new(code,"米游社前瞻",end.End,Preview.Plain(row.Str("title")),end.DayOnly,dateOnly:end.DayOnly));
         }
         return result;
     }
@@ -143,28 +143,11 @@ internal sealed partial class GiftCodes
             if(text.Length>2048)throw new InvalidDataException();
             return Regex.Replace(Regex.Replace(WebUtility.HtmlDecode(text),"<[^>]*>","",RegexOptions.NonBacktracking),@"\s+"," ").Trim();
         }
-        internal static DateTimeOffset Deadline(JsonElement template,DateTimeOffset start)
+        internal static Cutoff Deadline(JsonElement template,DateTimeOffset start)
         {
             if(template.ValueKind==JsonValueKind.String)template=Parse(template.GetString()!);
             var tip=Plain(template.Str("codeTipText"));
-            const string pattern=@"(?:(\d{4})[年/-])?(\d{1,2})[月/-](\d{1,2})日?\s*(\d{1,2})[:：时](\d{1,2})(?:[:：分](\d{1,2}))?";
-            foreach(string sentence in tip.Split('。','！','？'))
-            {
-                if(!sentence.Contains("兑换码")||!Regex.IsMatch(sentence,"失效|截止|过期|有效期|有效至|有效时间"))continue;
-                var dates=Regex.Matches(sentence,pattern,RegexOptions.NonBacktracking);
-                if(dates.Count==0)continue;
-                var values=dates[^1].Groups;
-                int Part(int i)=>values[i].Success?int.Parse(values[i].Value,CultureInfo.InvariantCulture):0;
-                int month=Part(2);
-                int year=values[1].Success?Part(1):start.Year+(start.Month==12&&month==1?1:0);
-                try
-                {
-                    var end=new DateTimeOffset(year,month,Part(3),Part(4),Part(5),Part(6),TimeSpan.FromHours(8));
-                    if(end<=start)throw new InvalidDataException();
-                    return end;
-                }
-                catch(ArgumentOutOfRangeException ex){throw new InvalidDataException("前瞻有效期有误。",ex);}
-            }
+            if(tip.Contains("兑换码")&&WrittenDeadline.TryRead(tip,start,out var end)&&end.End>start)return end;
             throw new InvalidDataException("未能核实前瞻兑换码有效期。");
         }
     }

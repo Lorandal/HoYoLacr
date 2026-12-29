@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -63,10 +62,11 @@ internal sealed partial class GiftCodes
             string text;
             try{text=Announcements.Body(rich);}
             catch(JsonException e){throw new InvalidDataException("米游社公告正文格式异常。",e);}
-            if(Announcements.Extract(game,id,post.Str("subject"),text,now) is {} gift)gifts.Add(gift);
+            var created=DateTimeOffset.FromUnixTimeSeconds(date).ToOffset(ChinaOffset);
+            if(Announcements.Extract(game,id,post.Str("subject"),text,created,now) is {} gift)gifts.Add(gift);
         }
         ct.ThrowIfCancellationRequested();
-        return gifts.DistinctBy(g=>g.code,StringComparer.OrdinalIgnoreCase).ToList();
+        return DistinctCodes(gifts,now);
     }
 
     private static class Announcements
@@ -79,13 +79,11 @@ internal sealed partial class GiftCodes
         private static readonly Regex CodeLine=new(
             @"^[ \t]*(?:国服)?(?:通用)?(?:兑换码|礼包码)[ \t]*[：:][ \t]*(?:\n[ \t]*)?(?<code>[a-zA-Z0-9]{6,32})(?:[ \t]*[（(](?<reward>[\u4e00-\u9fff0-9*×+、， ]{1,70})[）)])?[ \t]*$",
             RegexOptions.Multiline,Timeout);
-        private static readonly Regex Deadline=new(
-            @"(?:(?:兑换码|礼包码)(?:有效期至|有效期截止至|将于)|兑换方式[：:])\s*(?<date>20[0-9]{2}年[0-9]{1,2}月[0-9]{1,2}日[ \t]*[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)(?![0-9:])",
-            RegexOptions.None,Timeout);
         private static readonly Regex Present=new(@"赠礼[：:][ \t]*「(?<item>[\u4e00-\u9fff]{1,16})」[×*](?<count>[0-9]{1,6})[ \t]*\n[ \t]*兑换码[：:]",RegexOptions.None,Timeout);
 
-        internal static GiftCode Gift(string game,string id,string code,DateTimeOffset? expires,string reward)=>
-            new(code,"米游社公告",expires,reward,expires==null,link:$"https://www.miyoushe.com/{(game=="bh3"?"bh3":"planet")}/article/{id}");
+        internal static GiftCode Gift(string game,string id,string code,DateTimeOffset? expires,string reward,bool dateOnly=false)=>
+            new(code,"米游社公告",expires,reward,expires==null||dateOnly,
+                link:$"https://www.miyoushe.com/{(game=="bh3"?"bh3":"planet")}/article/{id}",dateOnly:dateOnly);
 
         internal static string Body(string rich)
         {
@@ -101,25 +99,16 @@ internal sealed partial class GiftCodes
             return text.ToString().ReplaceLineEndings("\n");
         }
 
-        internal static GiftCode? Extract(string game,string id,string title,string text,DateTimeOffset now)
+        internal static GiftCode? Extract(string game,string id,string title,string text,DateTimeOffset created,DateTimeOffset now)
         {
             if(Restricted.IsMatch(title)||Restricted.IsMatch(text))return null;
             var line=CodeLine.Match(text);
             if(!line.Success||line.NextMatch().Success)return null;
             string code=line.Groups["code"].Value;
             if(!code.Any(char.IsAsciiLetter))return null;
-            var deadline=Deadline.Match(text.Replace('：',':'));
-            DateTimeOffset? expires=null;
-            if(deadline.Success)
-            {
-                string stamp=deadline.Groups["date"].Value.Replace(" ","").Replace("\t","");
-                if(deadline.NextMatch().Success||!DateTime.TryParseExact(stamp,["yyyy年M月d日H:mm","yyyy年M月d日H:mm:ss"],
-                    CultureInfo.InvariantCulture,DateTimeStyles.None,out var local))return null;
-                expires=new DateTimeOffset(local,China);
-                if(expires<=now)return null;
-            }
-            else if(text.Contains("有效期")||text.Contains("截止")||text.Contains("失效")||text.Contains("过期")||
-                text.Contains("兑换时间")||text.Contains("兑换方式")||text.Contains("限时"))
+            if(!WrittenDeadline.TryRead(text,created,out var deadline)||deadline.From>now)return null;
+            if(deadline.End==null&&(text.Contains("有效期")||text.Contains("截止")||text.Contains("失效")||text.Contains("过期")||
+                text.Contains("兑换时间")||text.Contains("兑换方式")||text.Contains("限时")))
                 return null;
             string reward=line.Groups["reward"].Value.Replace('*','×');
             if(game=="hyg"&&reward.Length==0)
@@ -128,7 +117,7 @@ internal sealed partial class GiftCodes
                 if(present.Success)reward=present.Groups["item"].Value+"×"+present.Groups["count"].Value;
                 else if(text.Contains("米游社特别头像"))reward="米游社特别头像";
             }
-            return Gift(game,id,code,expires,reward);
+            return Gift(game,id,code,deadline.End,reward,deadline.DayOnly);
         }
     }
 }
