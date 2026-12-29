@@ -1,0 +1,583 @@
+'use strict';
+(() => {
+  if (!window.lacrDesktop || location.origin !== 'https://lacr.invalid') return;
+  const host = window.chrome.webview;
+  const meta=document.querySelector('meta[name="lacr-build"]');
+  const version=esc(meta?.content||'开发版');
+  const stamp=[meta?.dataset.hash,meta?.dataset.time].filter(Boolean).map(esc).join('　');
+  const order = ['hk4e','hkrpg','nap','hyg','bh3'];
+  const store = new Map();
+  let official = {status:'missing'};
+  let task = 'library', initialized = false;
+  const entry = (key=state.g) => store.get(key) || {status:initialized?'missing':'checking'};
+  const active = info => ['ready','update'].includes(info.status);
+  const rechecking = () => task==='library'||task==='rescan';
+  const officialReady = () => official.status==='ready';
+  const officialPanel = () => panel==='launcherPath'||panel==='official';
+  const statusText = (info,key) => {
+    if(state.pending.has(key))return '正在启动';
+    if(state.running.has(key))return '运行中';
+    return ({checking:'识别中',ready:'已安装',update:'待更新',rejected:'待确认',missing:'未识别'})[info.status];
+  };
+  const refreshControl = (label,cls='preview') => button('rescan',icon('reload',16)+(rechecking()?'正在识别':label),
+    cls+(rechecking()?' spin':''),`title="重新识别正式服游戏 · F5" ${task?'disabled':''}`);
+  state.logged=false;state.signed.clear();state.linked.clear();
+  state.available.clear();
+  state.fps.clear();
+  state.mobile.clear();
+  state.tool=false;
+  state.launcher=false;
+
+  const optKey='lacr.launch.options.v1';
+  const fields=['fps','dx12'];
+  const previousTouch=new Set();
+  const frameApps={hk4e:'Genshin FPS Unlocker 3.6.1',hyg:'PetitPlanet FPS Unlocker 1.2.1'};
+  let consent=null, touchLicense='', failedLaunch=null,railRecovery='';
+  const railMessage=()=>railRecovery==='unknown'?'暂时无法确认星铁已退出，已暂停修改帧率。请退出游戏后重新识别。':
+    railRecovery==='failed'?'未能恢复星铁原帧率，已保留备份。请退出游戏后重新识别。':'';
+  let bgi={enabled:false,path:'',delay:0,starts:0},bgiBusy='',bgiReady=false,bgiChecked=false,bgiRetry=false;
+  const withBetterGi=g=>g==='hk4e'&&bgi.enabled;
+  function betterGiOptions(ready){
+    if(panel==='options'&&ready&&bgiReady&&!bgiBusy&&!bgiChecked&&!task)betterGiSend('discover');
+    const locked=!!task||!!bgiBusy||!bgiReady;
+    const status=entry('hk4e').status;
+    const detail=status==='checking'?'正在检查原神安装位置…':
+      !ready?(status==='update'?'请先更新原神正式服，再设置联启。':'请先定位原神正式服，再设置联启。')+
+        (bgi.enabled?'仍可关闭已保存的联启设置。':''):
+      bgi.enabled?'确认原神运行后，按设定延迟触发 BetterGI 的「启动」。':
+      !bgiReady||!bgiChecked?'正在检测本机安装…':bgi.path?'开启前需确认程序路径。':'未检测到安装，请手动选择 BetterGI.exe。';
+    const delay=bgi.enabled?'<label class="row" style="display:flex;align-items:center"><span class="rText">启动延迟<small>0–60 秒，设为 0 立即联启</small></span>'+
+      '<input data-do="betterGiDelay" type="number" min="0" max="60" step="1" value="'+bgi.delay+'" aria-label="BetterGI 启动延迟（秒）" '+
+      'style="font:inherit;width:4.8em;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--light);color:inherit" '+(locked?'disabled':'')+'> 秒</label>':'';
+    return group('联动启动',toggle('betterGi','联启 BetterGI',bgi.enabled,detail,locked||!bgi.enabled&&(!ready||!bgi.path))+
+      '<div class="pathDetail" style="padding-left:var(--pad)"><div class="nativePath">'+esc(bgiChecked?bgi.path:'')+'</div><div>'+
+      button('betterGiPick','选择程序','textBtn',locked||!ready?'disabled':'')+button('betterGiScan','重新检测','textBtn',locked||!ready?'disabled':'')+
+      '</div></div>'+delay);
+  }
+  function betterGiConsent(){
+    return dim('联启 BetterGI','原神正式服启动后，将打开下方程序，并自动触发 BetterGI 的「启动」。'+
+      '<span class="file nativePath betterGiPath" style="max-height:18vh;overflow:auto;user-select:text">'+esc(bgi.path)+'</span><br>'+
+      '请确认程序来源可信。Windows 可能请求管理员权限。使用第三方工具有账号风险。退出游戏后不会关闭 BetterGI。',
+      pair('options','取消','betterGiConfirm','确认开启',bgiBusy),'info');
+  }
+  function betterGiSend(action){
+    if(bgiBusy)return;
+    bgiBusy='bgi:'+action;
+    if(action==='confirm')layer.querySelector('[data-do=betterGiConfirm]').disabled=true;
+    host.postMessage(bgiBusy);
+  }
+  layer.addEventListener('change',e=>{
+    const field=e.target;
+    if(field.dataset?.do!=='betterGiDelay'||(!e.isTrusted&&!window.lacrDesktop.inspect)||
+       panel!=='options'||state.g!=='hk4e'||!bgi.enabled||bgiBusy)return;
+    const n=field.valueAsNumber;
+    if(!Number.isInteger(n)||n<0||n>60){field.value=bgi.delay;notify('请输入 0 到 60 的整数秒数');return}
+    if(n!==bgi.delay)betterGiSend('delay:'+n);
+  });
+  function betterGiReceive(data){
+    // A launch notification can arrive while the settings drawer has its own request.
+    if(data.command&&data.command!==bgiBusy)return;
+    const command=data.command===undefined?bgiBusy:data.command;
+    const picked=command==='bgi:pick'&&['located','changed'].includes(data.result);
+    if(command)bgiBusy='';
+    if(command==='bgi:discover'&&data.result==='denied'){
+      // The first drawer may have closed while the native host checked that it was open.
+      const reopened=panel==='options'&&state.g==='hk4e'&&entry().status==='ready';
+      if(reopened&&!bgiRetry&&!task){
+        bgiRetry=true;betterGiSend('discover');return;
+      }
+      bgiRetry=false;bgiChecked=reopened;
+      bgi.path='';
+      if(reopened)refresh(true);
+      return;
+    }
+    if(command==='bgi:discover')bgiRetry=false;
+    if(command===null&&data.result==='changed'&&!bgiBusy)bgiChecked=false;
+    if(command!==null){
+      bgiReady=true;
+      bgiChecked=data.enabled===true||data.result!=='state'||(!data.command&&!!data.path);
+    }
+    if(command!==null||!bgiBusy)bgi={enabled:data.enabled===true,path:typeof data.path==='string'?data.path:'',
+      delay:Number.isInteger(data.delay)?data.delay:0,starts:data.starts||0};
+    if(panel==='betterGiConsent'&&command==='bgi:confirm')show('options');
+    if(state.g==='hk4e'||state.pane==='daily'||state.pane==='events'){
+      if(!panel||panel==='options'||panel==='event'&&state.eventGame==='hk4e')refresh();
+      else render();
+    }
+    if(command==='bgi:discover'&&['missing','discovered'].includes(data.result))return;
+    if(picked&&panel==='options'&&state.g==='hk4e'&&entry().status==='ready'&&bgi.path&&!bgi.enabled){
+      show('betterGiConsent');return
+    }
+    const message={
+      enabled:'已开启 BetterGI 联动',off:'已关闭 BetterGI 联动',located:'已检测到 BetterGI，请核对程序路径',
+      missing:'未找到 BetterGI，请在原神启动设置中选择程序',invalid:'无法核验此文件，请选择本机的 BetterGI.exe',
+      changed:'BetterGI 路径或文件已变化，请重新检测并确认',saveFailed:'无法保存 BetterGI 设置，请检查本地目录权限',
+      denied:'请在原神启动设置中确认 BetterGI 路径',cancelled:'已取消 BetterGI 的系统授权',
+      elevationRequired:'BetterGI 需要系统权限确认',failed:'BetterGI 启动请求失败，原神不受影响',
+      started:'已向 BetterGI 发送启动请求',busy:'正在处理 BetterGI 请求，请稍后再试',
+      gameEnded:'未检测到原神正式服运行，已跳过 BetterGI'
+    }[data.result];
+    if(message)notify(message);
+  }
+  try {
+    const saved=JSON.parse(localStorage.getItem(optKey)||'{}');
+    for(const k of fields)for(const id of order)if(games[id][k]&&saved[id]?.[k]===true)state[k].add(id);
+    for(const id of ['hk4e','hkrpg'])if(saved[id]?.mobile===true)previousTouch.add(id);
+  } catch {}
+  const privacyKey='lacr.privacy';
+  try { state.masked=localStorage.getItem(privacyKey)!=='visible' }
+  catch { state.masked=true }
+  function saveOptions(){
+    const value=Object.fromEntries(order.map(id=>[id,Object.fromEntries(fields.map(k=>[k,!!games[id][k]&&state[k].has(id)]))]));
+    for(const id of previousTouch)value[id].mobile=true;
+    try{localStorage.setItem(optKey,JSON.stringify(value))}catch{notify('本次更改只在当前窗口有效')}
+  }
+  const supported=(g,k)=>entry(g).modes?.includes(k)===true;
+  function enabled(g){
+    const modes=fields.filter(k=>supported(g,k)&&state[k].has(g));
+    if(state.touchEnabled&&state.touch.has(g)&&supported(g,'touch'))modes.push('touch');
+    return modes;
+  }
+  function optionRows(g,ok){
+    const a=games[g],s=state,off=!ok||!!task;
+    const busy=s.running.has(g)||s.pending.has(g);
+    const canFps=supported(g,'fps');
+    const displayFps=entry(g).configuredFps;
+    const fpsInfo=s.pending.has(g)?'正在启动，启动结束后可调整。':frameApps[g]?'由启动器管理内置帧率组件。':
+      s.running.has(g)?(Number.isInteger(displayFps)?'游戏配置为 '+displayFps+' 帧，实时帧率请看游戏监测。':'未能核对游戏帧率配置。'):
+      '需自定义画质，退出后恢复原帧率。';
+    return (a.fps?toggle('fps','目标 120 帧',canFps&&s.fps.has(g),fpsInfo,off||!canFps||s.pending.has(g)):'')+
+      touchOption(g,off||!supported(g,'touch')||!s.touch.has(g)&&busy)+
+      (a.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'首次启动需编译着色器。',off||s.pending.has(g)||!supported(g,'dx12'))+
+      row('dxHelp','DX12 效果说明','','info'):'');
+  }
+  function warning(){
+    if(!consent||consent.g!==state.g)return null;
+    const {g}=consent;
+    const detail=frameApps[g]?'启动器将调用内置的 '+frameApps[g]+'，仅用于已核验的正式服，目标帧率为 120。组件会独立运行，可能请求管理员权限。'+
+      (g==='hk4e'&&state.touch.has(g)?'移动端 UI 由同一组件请求。':''):
+      '启动前将自定义图像设置改为 120 帧。退出游戏后恢复原值。如果提前关闭启动器，下次打开时恢复。';
+    return dim('启用 120 帧',detail+'<br><br>第三方功能可能影响游戏兼容性或带来账号风险。'+
+      '此设置仅用于'+games[g].name+'。',pair('options','取消','accept','确认开启'),'speed');
+  }
+  function switchOption(k){
+    const g=state.g;
+    if(!supported(g,k)||entry(g).status!=='ready'||task||state.pending.has(g)||panel!=='options')return;
+    if(!state[k].has(g)&&k!=='dx12'){consent={g,k};show('warning');return}
+    flip(state[k],g);saveOptions();refresh();
+  }
+
+  function headerControl(){return ''}
+
+  // Keep the confirmed Petit Planet touch controls. Other games retain their current labels.
+  const planetTouch=g=>g==='hyg'&&enabled(g).includes('touch');
+  const plainLabel=g=>planetTouch(g)?'跳过增强启动':'本次普通启动';
+  function playLabel(g){
+    if(!initialized||rechecking()||entry(g).status==='checking')return '识别中';
+    if(state.pending.has(g)||task.startsWith('play:'+g))return '正在启动';
+    if(state.running.has(g))return '切回游戏';
+    if(entry(g).status==='ready'&&planetTouch(g))return '开始游戏';
+    return entry(g).status==='ready'?(enabled(g).length?'增强启动':withBetterGi(g)?'联动启动':'开始游戏'):entry(g).status==='update'?'前往更新':'定位游戏'
+  }
+  function playDisabled(g){
+    return !order.includes(g)||!initialized||!!task||state.pending.has(g)||entry(g).status==='checking'
+  }
+
+  function playAttributes(g){
+    const label=playLabel(g),parts=[];
+    if(label==='增强启动'||label==='联动启动'||label==='开始游戏'&&planetTouch(g)){
+      for(const m of enabled(g))parts.push(m==='fps'?'120 帧':m==='dx12'?'DX12':'触屏');
+      if(withBetterGi(g))parts.push('联启 BetterGI');
+    }
+    const desc=esc([label,games[g].name,...parts].join(' · '));
+    return 'aria-label="'+desc+'"'+(parts.length?' title="'+desc+'"':'')+(playDisabled(g)?' disabled':'');
+  }
+
+  function launchButtons(){
+    const item=entry(), s=state, g=s.g;
+    const label=playLabel(g);
+    let action='play',symbol='play',pending=false;
+    if (rechecking()||s.pending.has(g)||task.startsWith('play:'+g)){symbol='reload';pending=true}
+    else if (s.running.has(g)){action='running';symbol='out'}
+    else if (item.status==='update'){action='official';symbol='out'}
+    else if (item.status!=='ready'){action='locate';symbol='folder'}
+    const scanning=!initialized||item.status==='checking';
+    let above=button(scanning?'options':'locate',icon(scanning?'reload':'info',16)+
+      '<span class="versionState">'+statusText(item,g)+'</span><i></i><span class="versionValue">—</span>'+icon('right',14),
+      'modes versionBar','aria-label="'+games[g].name+' · '+statusText(item,g)+'" '+(scanning?'disabled':''));
+    if(active(item)){
+      const external=item.status==='update'||!!item.preload;
+      const info=item.status==='update'?'待更新':item.preload?'可预下载':'正式服';
+      const version=item.status==='update'?item.latest:item.preload||item.version;
+      const modes=enabled(g);
+      const currentModes=modes.map(k=>k==='fps'?'120':k==='dx12'?'DX12':'触屏').join(' · ');
+      const setting=currentModes?('预设 '+(currentModes==='120'?'120 帧':currentModes)):withBetterGi(g)?'联启 BetterGI':'';
+      const observed=s.running.has(g)&&g==='hkrpg'&&Number.isInteger(item.configuredFps)?'配置 '+item.configuredFps+' 帧':'';
+      const compact=currentModes==='DX12 · 触屏'?currentModes:setting;
+      const label=external?info:g==='hkrpg'&&railRecovery?'帧率待核实':observed||(s.running.has(g)?'运行中':compact||info);
+      const hint=games[g].name+' · '+info+' '+version+(g==='hkrpg'&&railRecovery?' · '+railMessage():'')+(setting?' · '+setting+'，实际效果以游戏内为准':'')+(observed?' · '+observed:'')+(withBetterGi(g)&&currentModes?' · 联启 BetterGI':'');
+      above=button(external?'official':'options',icon(external?'out':'tune',16)+
+        '<span class="versionState">'+label+'</span><i></i>'+
+        '<span class="versionValue">'+version+'</span>'+icon('right',14),'modes versionBar','title="'+esc(hint)+'" aria-label="'+esc(hint)+'"');
+    }
+    const main=button(action,icon(symbol,23,1.7)+'<span>'+label+'</span>','start'+(pending?' spin':''),
+      playAttributes(g));
+    return above+'<div class="startGroup">'+main+glyph('options','tune','启动设置','startOpts',24)+'</div>';
+  }
+
+  function gameLibrary(){
+    const installed=state.available.size;
+    const footer=initialized&&!installed?
+      '<div class="panelFoot launchActions">'+refreshControl('重新识别','secondary')+
+      button('official',icon('out',16)+'安装游戏','primary','title="通过米哈游启动器安装游戏" '+(task?'disabled':''))+'</div>':
+      '<div class="panelFoot">'+refreshControl('重新识别','primary full')+'</div>';
+    const rows=order.map(key=>{
+      const info=entry(key), status=statusText(info,key);
+      const details=active(info)?'正式服　'+info.version:'正式服';
+      return button('go:'+key,gameImg(key)+`<span class="rText">${games[key].name}<small>${details}</small></span>`+
+        `<span class="rVal gameState ${info.status}">${status}${icon('right',17)}</span>`,
+        'row',rechecking()?'disabled':'');
+    }).join('');
+    return title('全部游戏')+
+      `<p class="sectionNote">${rechecking()?'正在核对米哈游启动器的正式服记录…':'仅显示国服正式服　·　已识别 '+installed+' 款'}</p>`+
+      '<div class="card libraryList">'+rows+'</div>'+
+      '<p class="sectionNote">点击未识别的游戏，可手动选择任意本机磁盘上的正式服目录。</p>'+
+      footer;
+  }
+
+  const Gexe=g=>({hk4e:'YuanShen.exe',hkrpg:'StarRail.exe',nap:'ZenlessZoneZero.exe',hyg:'PetitPlanet.exe',bh3:'BH3.exe'})[g];
+
+  function gameOptions(){
+    const s=state, g=s.g, G=games[g], item=entry(), ok=item.status==='ready';
+    const summary=statusText(item,g)+(item.version?'　'+item.version:'');
+    const note=ok?(item.online?'':'当前使用上次核验的版本信息。'):item.status==='checking'?'正在检查安装位置。':
+      item.status==='update'?'请先在米哈游启动器中更新至 '+item.latest+'。':
+      item.status==='missing'?'未找到正式服安装记录。':'无法核验此目录，请重新选择正式服目录或在官方启动器中修复。';
+    const locked=!!task||s.running.has(g)||s.pending.has(g);
+    const choose=button('chooseFolder:'+g,ok?'更改位置':'选择目录','textBtn',locked?'disabled':'');
+    const reset=item.pinned?button('resetFolder:'+g,'恢复自动识别','textBtn',locked?'disabled':''):'';
+    const location=ok?
+      button('pathInfo',icon('folder',21)+'<span class="rText">游戏位置</span><span class="rVal">已关联'+icon(s.pathOpen?'up':'down',16)+'</span>','row',`aria-expanded="${!!s.pathOpen}"`)+
+      (s.pathOpen?`<div class="pathDetail"><div>${esc(item.path)}</div><div><span>${item.pinned?'手动定位':'自动识别'}</span>${choose}${reset}</div></div>`:'')
+      :row('chooseFolder:'+g,'游戏位置','选择目录','folder','选择包含 '+Gexe(g)+' 的正式服目录。',locked?'disabled':'')+
+        (item.pinned?row('resetFolder:'+g,'恢复自动识别','','reload',null,locked?'disabled':''):'');
+    const enhancements=optionRows(g,ok);
+    const recovery=g==='hkrpg'&&railRecovery?'<div class="railRecovery" role="status"><span>'+railMessage()+'</span>'+
+      button('rescan',rechecking()?'正在识别':'重新识别','textBtn',task?'disabled':'')+'</div>':'';
+    return title('启动设置')+`<div class="introRow">${gameImg(g)}<div><b>${G.name}</b><small>正式服　${summary}</small></div></div>`+
+      recovery+(enhancements?group('启动增强',enhancements):'')+
+      (g==='hk4e'?betterGiOptions(ok):'')+
+      (previousTouch.has(g)&&!s.touch.has(g)?'<p class="sectionNote nativeNote">旧版触屏参数已停用。使用新组件需重新确认风险并开启移动端按钮。</p>':'')+
+      group('游戏管理',location+
+        row('official','官方启动器',officialReady()?'已关联':'未关联','out','更新、预下载和修复在米哈游启动器中完成。')+
+        (recovery?'':row('rescan','重新识别',rechecking()?'正在识别':'','reload',null,task?'disabled':'')))+
+      (window.lacrPublic?.wallOptions(g)||'')+
+      (note?`<p class="sectionNote nativeNote">${note}</p>`:'')+
+      (ok&&(enabled(g).length||withBetterGi(g))?'<div class="panelFoot launchActions">'+
+        button('plain',plainLabel(g),'secondary',(locked?'disabled ':'')+'title="本次跳过启动增强'+(withBetterGi(g)?'和 BetterGI 联启':'')+'，保留开关设置"')+
+        button('playConfigured',s.running.has(g)?'游戏运行中':'按当前设置启动','primary',locked?'disabled':'')+'</div>':'');
+  }
+
+  function preferences(){
+    const s=state;
+    return title('设置')+group('常规',toggle('remember','记住上次选择的游戏',s.lastGame)+toggle('toggleNews','显示游戏资讯',s.newsOn)+toggle('mask','隐藏部分 UID',s.masked))+
+      group('游戏',row('library','全部游戏',rechecking()?'识别中':s.available.size+' 款已识别','grid')+
+        row('options','启动设置',games[s.g].short,'tune')+touchPermission(!initialized||!!task)+row('launcherPath','米哈游启动器',officialReady()?'已关联':'未关联','out'))+
+      group('账号与服务',window.mys?.accountAccess?.()??row('login','米哈游账号','未登录','user'))+
+      group('关于',row('demo','HOYO LACR+','','info',version));
+  }
+
+  function panelFor(type){
+    const extra=window.lacrLedger?.panelFor(type)??window.mys?.panelFor(type)??window.lacrPublic?.panelFor(type);
+    if(extra!=null)return extra;
+    const g=state.g, item=entry(g), name=games[g].name;
+    const notLinked=()=>dim('未识别到米哈游启动器',
+      '请在官网下载安装或修复米哈游启动器，再回到这里点「重新识别」。已核验的正式服游戏仍可直接启动。'+
+      '<a class="historyPaste" href="https://launcher.mihoyo.com/" target="_blank" rel="noopener noreferrer">打开米哈游启动器官网 '+icon('out',15)+'</a>',
+      pair('dismiss','取消','rescan',rechecking()?'识别中':'重新识别',!!task),'folder');
+    switch(type){
+      case 'warning':return warning();
+      case 'launchFailure':return failedLaunch&&dim(games[failedLaunch.key].name+'启动失败',
+        esc(failedLaunch.message)+'<br><br>本次普通启动会跳过全部增强和联动，已保存的设置不变。',
+        pair('dismiss','取消','plainGame:'+failedLaunch.key,'本次普通启动',!!task),'info');
+      case 'betterGiConsent':return betterGiConsent();
+      case 'dxHelp':return dim('DX12 效果说明','在支持的显卡和驱动上使用 DX12 后，可在游戏画质设置中选择光线追踪、超分辨率或帧生成。<br><br>首次启动或更新后可能需要编译着色器。遇到闪退或显示异常时，关闭此开关，按兼容模式重新启动。',button('options','返回启动设置','primary full'),'info');
+      case 'library':case 'first':return gameLibrary();
+      case 'options':return gameOptions();
+      case 'prefs':return preferences();
+      case 'locate':case 'unverified':return dim(item.status==='rejected'?'暂时无法启动':'定位'+name,
+        (item.status==='rejected'?'无法核验'+name+'的正式服安装。':'没有找到'+name+'的正式服安装记录。')+
+        '选择含 '+Gexe(g)+' 的本机游戏文件夹，可位于其他盘。'+
+        button('official','前往米哈游启动器安装或修复','historyPaste'),
+        pair('dismiss','取消','chooseFolder:'+g,'选择目录',!!task),'folder');
+      case 'official':case 'launcherPath':return officialReady()?dim('米哈游启动器',
+        `已核验数字签名　·　${esc(official.version||'')}<span class="file nativePath">${esc(official.path)}</span>`,
+        pair('dismiss','关闭','handoff','打开',!!task),'out'):notLinked();
+      case 'running':return dim(name+'正在运行','已阻止重复启动。退出游戏后，启动按钮会自动恢复。',button('dismiss','知道了','primary full'),'game');
+      case 'licenses':return title('开源许可','demo')+'<div class="card"><pre class="licenseText">'+esc((meta?.dataset.licenses||'')+miuixLicense+'\n'+touchLicense)+'</pre></div>';
+      case 'demo':return dim('<span class="buildTitle">HOYO LACR+ '+version+'</span>',
+        '<span class="buildText">内部构建版本'+(stamp?'<br>'+stamp:'')+'</span><br><br>'+
+        '仅支持国服正式服。<br>长按游戏图标可拖动排序，按 F5 重新识别。',pair('licenses','开源许可','dismiss','知道了'),'info');
+      default:return null;
+    }
+  }
+
+  function send(request){
+    if(task)return;
+    task=request;
+    const keepPanel=panel==='library'||panel==='options'||(request==='rescan'&&officialPanel());
+    if(request.startsWith('play:')||!keepPanel)hide();
+    refresh();
+    host.postMessage(request);
+  }
+
+  function touch(request){
+    if(task||!initialized)return;
+    if(request==='confirm'&&panel!=='touchConsent'||request==='disable'&&panel!=='prefs')return;
+    if(request==='confirm'&&!layer.querySelector('.riskRead[aria-checked=true]'))return;
+    if(request.includes(':')&&(panel!=='options'||!state.touchEnabled||!supported(state.g,'touch')||
+        !request.startsWith(state.g+':')))return;
+    task='touch:'+request;
+    const control=layer.querySelector('[data-do=riskConfirm],[data-do=injection],[data-do=touch]');
+    if(control)control.disabled=true;
+    host.postMessage(task)
+  }
+
+  function openOfficial(){
+    if(!officialReady()){show('launcherPath');return}
+    send('handoff')
+  }
+  function locateGame(g,goHome=false){
+    if(playDisabled(g)||state.running.has(g))return;
+    if(goHome)changePage('home',g);
+    send('chooseFolder:'+g)
+  }
+  function playGame(g,plain=false){
+    if(playDisabled(g))return;
+    if(state.running.has(g)){send('focus:'+g);return}
+    if(entry(g).status==='update'){openOfficial();return}
+    if(entry(g).status!=='ready'){locateGame(g);return}
+    const modes=plain?[]:enabled(g);
+    let selected=modes[0];
+    if(modes.length>1){
+      selected=({hk4e:'both',hkrpg:'touchFps',nap:'touchDx12',hyg:'touchFps'})[g];
+      if(!selected||!modes.includes('touch')){notify('当前两项启动设置不能同时使用');return}
+    }
+    if(!plain&&g==='hk4e'&&bgiBusy&&bgiBusy!=='bgi:discover'){notify('正在确认 BetterGI 设置，请稍后再试');return}
+    send('play:'+g+(selected?':'+selected:'')+(!plain&&withBetterGi(g)?':bgi':''))
+  }
+  function action(a,value,trusted){
+    if(window.lacrLedger?.action(a,value,trusted)||window.mys?.action(a,value,trusted)||window.lacrPublic?.action(a,value,trusted))return true;
+    if(['betterGi','betterGiPick','betterGiScan','betterGiConfirm'].includes(a)){
+      if((!trusted&&!window.lacrDesktop.inspect)||!bgiReady||bgiBusy||task||state.g!=='hk4e')return true;
+      if(a==='betterGiConfirm'){
+        if(panel==='betterGiConsent'&&bgi.path&&!bgi.enabled&&entry().status==='ready')betterGiSend('confirm');
+        return true
+      }
+      if(panel!=='options')return true;
+      if(entry().status!=='ready'&&a!=='betterGi')return true;
+      if(a==='betterGiPick')betterGiSend('pick');
+      else if(a==='betterGiScan')betterGiSend('rescan');
+      else if(bgi.enabled)betterGiSend('off');
+      else if(bgiChecked&&bgi.path&&entry().status==='ready')show('betterGiConsent');
+      return true;
+    }
+    if(a==='options'||a==='dismiss'){consent=null;failedLaunch=null}
+    if(fields.includes(a)||a==='accept'){
+      if(!trusted&&!window.lacrDesktop.inspect)return true;
+      if(a!=='accept'){switchOption(a);return true}
+      if(panel==='warning'&&consent&&consent.g===state.g&&supported(state.g,consent.k)&&entry().status==='ready'&&!task&&!state.pending.has(state.g)){
+        state[consent.k].add(state.g);consent=null;saveOptions();render();show('options');
+      }
+      return true;
+    }
+    if(a==='licenses'){
+      show('licenses');
+      if(!touchLicense)host.postMessage('licenses');
+      return true
+    }
+    if(a==='dxHelp'){show('dxHelp');return true}
+    if(a==='mask'){
+      state.masked=!state.masked;
+      let warning='';
+      try{localStorage.setItem(privacyKey,state.masked?'masked':'visible')}
+      catch{
+        if(state.masked){
+          // Absent means masked. Clear a previous opt-in even if storage is full.
+          try{localStorage.removeItem(privacyKey)}
+          catch{warning='本次已隐藏 UID，设置未保存，重启后可能显示'}
+        }else warning='UID 显示设置未保存，仅当前窗口有效';
+      }
+      refresh();
+      if(warning)notify(warning);
+      return true;
+    }
+    if(a==='chooseFolder'||a==='resetFolder'){
+      if((trusted||window.lacrDesktop.inspect)&&initialized&&!task&&order.includes(value)&&
+        (value===state.g||panel==='historyProblem'&&value===sideGame())&&
+        !state.running.has(value)&&!state.pending.has(value)){
+        if(a==='chooseFolder')window.lacrLedger?.choosingFolder?.(value);
+        send(a+':'+value);
+      }
+      return true
+    }
+    if(a==='rescan'){
+      if(!task)send('rescan');
+      return true;
+    }
+    if(a==='altTouch'||a==='mobile')return true;
+    if(['play','plain','playConfigured','playGame','plainGame','running','handoff','official','locate','locateGame'].includes(a)||
+        a==='go'&&!active(entry(value))){
+      if(!trusted&&!window.lacrDesktop.inspect)return true;
+      if(task||!initialized)return true;
+      if(a==='official'||a==='handoff')openOfficial();
+      else if(a==='locate'||a==='go'||a==='locateGame')locateGame(a==='locate'?state.g:value,a==='go');
+      else if(a==='running'){
+        if(state.running.has(state.g)&&!playDisabled(state.g))send('focus:'+state.g)
+      }else if(a==='plainGame'){
+        if(panel==='launchFailure'&&failedLaunch?.key===value&&!playDisabled(value)&&
+           entry(value).status==='ready'&&!state.running.has(value)){
+          failedLaunch=null;playGame(value,true)
+        }
+      }else if(a==='play'||a==='playGame'||panel==='options')playGame(a==='playGame'?value:state.g,a==='plain');
+      return true
+    }
+    if(a==='pick'&&!state.available.has(value))return true;
+    return ['tool','setup','add','scene','stopped','launcher','associated','located','reset','reopen'].includes(a);
+  }
+
+  function receive(data){
+    if(data?.type==='betterGi'){betterGiReceive(data);return}
+    if(data?.type==='planetCompanion'){
+      const message={
+        unavailable:'星布谷地的组合启动组件不可用，请检查启动设置',
+        cancelled:'已取消星布谷地的组合启动请求',
+        failed:'星布谷地的组合启动请求失败，可分别尝试两项设置'
+      }[data.result];
+      if(message)notify(message);
+      return;
+    }
+    if(data?.type==='licenses'){
+      touchLicense=data.text;
+      if(panel==='licenses')layer.querySelector('.licenseText')?.append(touchLicense);
+      return
+    }
+    if(task.startsWith('chooseFolder:')&&['busy','serviceError','touchDenied'].includes(data?.type))
+      window.lacrLedger?.folderFinished?.(null);
+    if(data?.type==='touchDenied'){task='';refresh();notify('请先阅读风险与免责声明，确认后再启用');return}
+    if(data?.type==='serviceError'){task='';initialized=true;refresh();notify('操作未完成，请重新识别或使用官方启动器');return}
+    if(data?.type==='busy'){task='';refresh();notify('操作进行中，请稍后重试');return}
+    if(data?.type!=='library'||!Array.isArray(data.games))return;
+    const first=!initialized,request=task,wasPending=state.pending.has(data.key);
+    const background=data.result==='running'||data.result==='toolTimeout';
+    if(!background)task='';
+    store.clear();
+    state.available.clear();
+    state.touchEnabled=data.touchEnabled===true;
+    state.touch.clear();
+    state.running.clear();state.pending.clear();
+    state.update.clear();
+    for(const g of order){
+      const row=data.games.find(x=>x.key===g);
+      if(!row)continue;
+      store.set(g,{...row.info,configuredFps:row.configuredFps,modes:row.modes||[]});
+      for(const field of fields)if(!supported(g,field))state[field].delete(g);
+      if(state.touchEnabled&&row.touch===true&&supported(g,'touch')){
+        state.touch.add(g);
+        if(previousTouch.delete(g))saveOptions();
+      }
+      if(active(row.info))state.available.add(g);
+      if(row.starting&&row.info.status==='ready')state.pending.add(g);
+      if(row.running&&row.info.status==='ready')state.running.add(g);
+      if(row.info.status==='update')state.update.add(g);
+    }
+    const previousRecovery=railRecovery;
+    railRecovery=['unknown','failed'].includes(data.railRecovery)?data.railRecovery:'';
+    official=data.official;
+    state.launcher=officialReady();
+    // A late first scan can guide an idle home page, never an open tool or dialog.
+    const initialHome=first&&request==='library'&&!background&&state.pane==='home'&&
+      !state.wall&&!panel&&!document.querySelector('#surface[inert]');
+    if(initialHome&&!state.available.has(state.g)&&state.available.size){
+      state.g=[...state.available][0];state.pic=0;state.tab=0;state.pathOpen=false;
+    }
+    initialized=true;
+    if(!bgiReady&&!bgiBusy)betterGiSend('state');
+    if(data.result==='running'||first)window.lacrLedger?.runningChanged();
+    if(data.result==='folderLinked'){
+      if(state.g===data.key)state.pathOpen=false;
+      if(state.pane==='screenshots'&&state.shotGame===data.key)window.lacrShots?.located?.(data.key)
+    }
+    if(panel==='touchConsent'&&state.touchEnabled)show(touchReturnPanel());
+    if(panel==='launchFailure'&&failedLaunch&&
+       (state.running.has(failedLaunch.key)||state.pending.has(failedLaunch.key)||entry(failedLaunch.key).status!=='ready'))hide();
+    if((panel==='running'&&!state.running.has(state.g))||
+      (data.result==='rescan'&&['locate','unverified'].includes(panel)))hide();
+    if(data.result==='officialChanged'&&request==='handoff'&&!officialReady()&&(!panel||panel==='library'))show('launcherPath');
+    // Background process checks must not rebuild a consent form under review.
+    if(background&&panel==='touchConsent')render();
+    else refresh();
+    const folderMatch=request==='chooseFolder:'+data.key;
+    const reselectFolder=folderMatch&&['folderRejected','folderSaveFailed','changed'].includes(data.result)&&
+      !state.running.has(data.key)&&!state.pending.has(data.key);
+    if(!background&&request.startsWith('chooseFolder:')){
+      const linked=folderMatch&&data.result==='folderLinked'&&entry(data.key).status==='ready';
+      window.lacrLedger?.folderFinished?.(data.key,linked?'verified':reselectFolder?'reselect':null);
+    }
+    gameSwitch.warmGames();
+    const product=games[data.key]?.name||'游戏';
+    const messages={
+      folderLinked:'已关联'+product+'正式服目录',
+      folderReset:'已恢复使用米哈游启动器的安装记录',
+      folderBusy:'请先退出'+product+'，再更改位置',
+      folderRejected:'目录未通过正式服校验，请选择包含 '+Gexe(data.key)+' 的游戏目录',
+      folderSaveFailed:'目录未保存，请检查本地配置目录权限',
+      rescan:officialPanel()?(officialReady()?'已识别米哈游启动器':'仍未识别到米哈游启动器'):'已识别 '+state.available.size+' 款正式服游戏',
+      started:'已请求启动'+product, openedOfficial:'已请求打开米哈游启动器',
+      focusUnavailable:state.running.has(data.key)?product+'正在运行，请从任务栏切回游戏':'未能切回'+product+'，请确认游戏是否仍在运行',
+      touchEnabled:'已允许触屏组件注入 DLL。请在各游戏的启动设置中单独开启移动端按钮',
+      touchDisabled:'已清除全部触屏选择，运行中的游戏重启后生效。帧率与联启设置不变',
+      touchLocked:'移动端按钮未获允许，请检查程序设置和游戏启动设置',
+      touchSaveFailed:'未能保存设置，请检查本地文件权限后重试',
+      touchStarting:'正在通过触屏组件启动'+product,
+      touchFailed:'触屏组件校验或启动失败。可在启动设置中选择「'+plainLabel(data.key)+'」',
+      touchChanged:'触屏组件已变化，请检查组件文件后重试',
+      alreadyStarting:product+'正在启动，请勿重复操作',
+      toolStarting:'正在通过 120 帧组件启动'+product,
+      toolConflict:'请先退出已运行的游戏或帧率工具，再重新启动',
+      toolUnexpected:'帧率组件目录含未知文件，已停止启动。可选择「'+plainLabel(data.key)+'」',
+      toolIntegrity:'帧率组件与当前版本不符，已停止启动。可选择「'+plainLabel(data.key)+'」',
+      toolChanged:'帧率组件已变化，请检查组件文件后重试',
+      toolAccess:'无法访问帧率组件目录，请检查文件权限',
+      toolFailed:'无法启动帧率组件。可在启动设置中选择「'+plainLabel(data.key)+'」',
+      toolRuntime:'帧率组件需要 .NET 10 桌面运行时，请使用安装包补齐',
+      toolMissing:'当前缺少帧率组件',
+      toolTimeout:'未检测到'+product+'正式服进程，请检查组件或系统授权提示',
+      alreadyRunning:product+'正在运行，请勿重复启动',
+      changed:request.startsWith('focus:')?'无法核实游戏窗口，请重新识别游戏位置':'安装信息已变化，未启动。请核对游戏位置后重试',
+      officialChanged:'官方启动器信息已变化，请重新识别',
+      update:product+'需要更新，请打开米哈游启动器',
+      notReady:'尚未核验正式服安装，请重新识别',
+      scanFailed:'识别失败，请检查官方安装记录后重试',
+      graphicsPreset:'星铁当前使用画质预设，请先切换为自定义并保存',
+      graphicsMissing:'无法读取星铁画质配置，请在游戏中保存自定义图像设置后重试',
+      railStateUnknown:'无法确认星铁已退出，本次未启动。请退出游戏后重新识别',
+      graphicsChanged:railRecovery==='failed'?'未能恢复星铁原帧率，本次未启动。请退出游戏后重新识别':'未能核实星铁的帧率设置，本次未启动。请先退出游戏再试',
+      cancelled:'已取消启动', startFailed:'启动失败，请在米哈游启动器中检查游戏或安装位置'
+    };
+    if(reselectFolder&&!panel&&state.pane==='home'&&state.g===data.key)show('locate');
+    const enhanced=request.startsWith('play:'+data.key+':')&&
+      ['touchLocked','touchFailed','touchChanged','toolConflict','toolUnexpected','toolIntegrity','toolChanged','toolAccess','toolFailed',
+       'toolRuntime','toolMissing','graphicsPreset','graphicsMissing','graphicsChanged','startFailed'].includes(data.result);
+    if(!task&&!panel&&!(data.key==='hkrpg'&&railRecovery)&&(enhanced||wasPending&&data.result==='toolTimeout')&&order.includes(data.key)&&
+       entry(data.key).status==='ready'&&!state.running.has(data.key)&&!state.pending.has(data.key)){
+      failedLaunch={key:data.key,message:messages[data.result].split('。')[0]+'。'};
+      show('launchFailure')
+    }
+    if(railRecovery&&(data.result==='rescan'||previousRecovery!==railRecovery&&!request.startsWith('play:')&&!messages[data.result]))notify(railMessage());
+    else if(messages[data.result]&&(panel!=='launchFailure'||data.result==='toolConflict'))notify(messages[data.result]);
+    if(initialHome&&!state.available.size&&!panel)show('library');
+  }
+  host.addEventListener('message',e=>receive(e.data));
+  window.lacrGames={headerControl,launchButtons,playLabel,playDisabled,playAttributes,panelFor,action,touch,get initialized(){return initialized},get betterGiStarts(){return bgi.starts}};
+})();

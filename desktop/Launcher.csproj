@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SelfContained Condition="'$(SelfContained)' == ''">true</SelfContained>
+    <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>HOYO LACR+</AssemblyName>
+    <RootNamespace>Lacr</RootNamespace>
+    <ApplicationIcon>Launcher.ico</ApplicationIcon>
+    <ApplicationManifest>Launcher.manifest</ApplicationManifest>
+    <Product>HOYO LACR+</Product>
+    <Title>HOYO LACR+</Title>
+    <Description>HOYO LACR+ 国服正式服启动器</Description>
+    <Company>HOYO LACR+</Company>
+
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <UseAppHost>true</UseAppHost>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <Import Project="version.props"/>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50"/>
+    <PackageReference Include="QRCoder" Version="1.10.0"/>
+    <EmbeddedResource Include="../打开启动器.html" LogicalName="ui/index.html"/>
+    <EmbeddedResource Include="../catalog.js;../miuix.js;../icons.js;../sample.js;../ui.js;../statistics.js;../pages.js;../panels.js;../corners.js;../motion.js;../game-switch.js;../launcher.js;../layout.css;../screenshots.css;../screenshots.js;../gift.css;../gift.js;../ledger-scroll.css" LogicalName="ui/%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="../assets/*-banner-*.png;../assets/*-banner-*.jpg;../assets/*-icon.png;../assets/*-logo.png;../assets/*.svg" LogicalName="ui/assets/%(Filename)%(Extension)"/>
+    <Resource Include="../assets/InterLatin.ttf" Link="Fonts/%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="../assets/day-hk4e.webp;../assets/day-hkrpg.webp;../assets/day-nap.webp;../assets/day-hyg.webp;../assets/day-bh3.webp" LogicalName="ui/assets/%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="bridge.js" LogicalName="ui/bridge.js"/>
+    <EmbeddedResource Include="community.js" LogicalName="ui/community.js"/>
+    <EmbeddedResource Include="ledger.js" LogicalName="ui/ledger.js"/>
+    <EmbeddedResource Include="public.js" LogicalName="ui/public.js"/>
+    <EmbeddedResource Include="production.js" LogicalName="ui/production.js"/>
+    <EmbeddedResource Include="Components/unlockfps_nc_signed.exe;Components/PetitPlanetFPSUnlocker.exe;Components/*.LICENSE.txt;Components/TouchUILaunch-v0.6.3-win-x64-standard.zip" LogicalName="tools.%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="Launcher.ico" LogicalName="app.icon"/>
+    <EmbeddedResource Include="update.js" LogicalName="ui/update.js"/>
+    <EmbeddedResource Include="ArtworkCore.zip" LogicalName="app.artwork"/>
+    <EmbeddedResource Include="Banners.json" LogicalName="app.banners"/>
+    <EmbeddedResource Include="Brand.png" LogicalName="app.brand"/>
+  </ItemGroup>
+</Project>

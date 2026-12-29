@@ -1,0 +1,554 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+
+namespace Lacr;
+
+internal sealed class GameService(IInstallSource source, IProgramStarter starter, bool offline = false,
+    StarRailSettings? graphics = null, string? frameRoot = null, Func<long>? tickCount = null,
+    Func<int, string, bool>? focusWindow = null, Func<string,int,int?>? railProbe = null)
+{
+    private readonly ProductionCatalog catalog = new();
+    private readonly TouchPreferences touch = new(frameRoot);
+    private readonly Dictionary<string, Install> installed = Product.All.ToDictionary(p => p.Key, _ => Install.Missing);
+    private readonly Dictionary<string, int> tracked = new();
+    private readonly Dictionary<string, (string Path, long Until)> starting = new();
+    private Install official = Install.Missing;
+    private readonly SemaphoreSlim access = new(1, 1);
+    private bool initialized;
+    private int? lastRailFps;
+    private string? railRecovery;
+    private const int RailRetryLimit=3;
+    private int railRetriesLeft;
+    private bool PollRail => railRecovery==null ? tracked.ContainsKey("hkrpg")
+        : railRetriesLeft>0 && installed["hkrpg"].Ready;
+    private long Now => tickCount?.Invoke() ?? Environment.TickCount64;
+
+    internal int TrackedGenshinPid => tracked.GetValueOrDefault("hk4e");
+    internal bool Tracking => starting.Count>0 || PollRail || tracked.Keys.Any(key=>key!="hkrpg");
+
+    internal static Product? FolderTarget(string message) =>
+        message.Split(':') is ["chooseFolder" or "resetFolder", var key] ? Product.Find(key) : null;
+
+    internal string? KnownFolder(Product game)
+    {
+        if (!access.Wait(0)) return null;
+        try
+        {
+            return installed.GetValueOrDefault(game.Key) is { Ready: true, Path: { } file }
+                ? Path.GetDirectoryName(file) : null;
+        }
+        finally { access.Release(); }
+    }
+
+    private static Product? FocusTarget(string message) =>
+        message.Split(':') is ["focus", var key] ? Product.Find(key) : null;
+
+    internal static bool Allowed(string message) => message is "library" or "rescan" or "handoff" or "probe"
+        || FolderTarget(message) != null || FocusTarget(message) != null
+        || TouchPreferences.Accepts(message) || LaunchOptions.Parse(message) != null;
+
+    internal Task<string> VerifiedHistoryLocation(string key,CancellationToken token) =>
+        key is "hk4e" or "hkrpg" or "nap" ? VerifiedLocation(key,token,true) :
+            Task.FromException<string>(new HistoryIssue("noInstall"));
+
+    internal Task<string> VerifiedScreenshotLocation(string key,CancellationToken token) =>
+        VerifiedLocation(key,token,false);
+
+    private async Task<string> VerifiedLocation(string key,CancellationToken token,bool refreshCatalog)
+    {
+        if(Product.Find(key) is not {} game) throw new HistoryIssue("noInstall");
+        await access.WaitAsync(token);
+        try
+        {
+            if (!initialized) throw new HistoryIssue("noInstall");
+            if (!installed[key].Ready)
+            {
+                if (refreshCatalog && !offline) await catalog.RefreshAsync(false, token);
+                await Task.Run(() => { using var current = source.Game(game, catalog[game]); installed[key] = current.Item; }, token);
+            }
+            if (!installed[key].Ready) throw new HistoryIssue("noInstall");
+            return await Task.Run(()=>
+            {
+                using var verified=source.Game(game,catalog[game]);
+                token.ThrowIfCancellationRequested();
+                if(!verified.Item.Matches(installed[key])||!verified.PathStillMatches)
+                    throw new HistoryIssue("noInstall");
+                return verified.Item.Path!;
+            },token);
+        }
+        finally { access.Release(); }
+    }
+
+    internal async Task<string?> ExecuteAsync(string command, CancellationToken token, string? selection = null)
+    {
+        if (!Allowed(command) && command != "poll") return null;
+        if (!access.Wait(0)) return null;
+        try
+        {
+            var options = LaunchOptions.Parse(command);
+            var folderTarget = FolderTarget(command);
+            var focus = FocusTarget(command);
+            string? key = options?.Game.Key ?? folderTarget?.Key ?? focus?.Key;
+            string result;
+            try
+            {
+                if (command == "poll")
+                {
+                    var change = await Task.Run(Poll, token);
+                    await ContinuePlanetLaunch(token);
+                    return change.Result == null ? null : Snapshot(change.Result, change.Key);
+                }
+                if (command is "library" or "rescan")
+                {
+                    if (!offline) await catalog.RefreshAsync(true, token);
+                    await Task.Run(() => Scan(token), token);
+                    result = command;
+                }
+                else if (!initialized) result = "notReady";
+                else if (focus != null)
+                    result = await Task.Run(() => FocusGame(focus, token), token);
+                else if (command == "probe")
+                {
+                    await Task.Run(()=>RefreshRunning(RailRefresh.Passive), token);
+                    result = "running";
+                }
+                else if (folderTarget != null)
+                {
+                    bool reset = command.StartsWith("resetFolder:", StringComparison.Ordinal);
+                    if (source is not IGameFolders choices || !reset && string.IsNullOrEmpty(selection))
+                        return Snapshot("cancelledFolder", key);
+                    var refresh=key=="hkrpg" ? RailRefresh.Requested : RailRefresh.OtherGame;
+                    await Task.Run(()=>RefreshRunning(refresh), token);
+                    if (tracked.ContainsKey(key!) || starting.ContainsKey(key!)) return Snapshot("folderBusy", key);
+                    if (!offline && !reset) await catalog.RefreshAsync(false, token);
+                    result = await Task.Run(() => choices.Choose(folderTarget, reset ? null : selection, catalog[folderTarget]), token);
+                    if (result is "folderLinked" or "folderReset")
+                    {
+                        await Task.Run(() =>
+                        {
+                            using var verified = source.Game(folderTarget, catalog[folderTarget]);
+                            installed[key!] = verified.Item;
+                            RefreshRunning(refresh);
+                        }, token);
+                        if (result == "folderLinked" && !installed[key!].Ready) result = "changed";
+                    }
+                }
+                else if (TouchPreferences.Accepts(command))
+                {
+                    result = await Task.Run(() => ChangeTouch(command), token);
+                }
+                else if (options is { } play && NeedsTouchConsent(play) && !touch.Load().Allows(play.Game.Key))
+                    result = "touchLocked";
+                else if (command == "handoff")
+                    result = await Task.Run(() => OpenOfficial(token), token);
+                else
+                {
+                    if (!offline) await catalog.RefreshAsync(false, token);
+                    result = await Task.Run(() => StartGame(options!.Value, token), token);
+                }
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223) { result = "cancelled"; }
+            catch (Exception e) when (InstallPolicy.SafeFailure(e) || e is System.Net.Http.HttpRequestException)
+            { result = command is "library" or "rescan" ? "scanFailed" :
+                focus != null ? "focusUnavailable" : folderTarget != null ? "folderSaveFailed" : "startFailed"; }
+            await ContinuePlanetLaunch(token);
+            return Snapshot(result, key);
+        }
+        finally { access.Release(); }
+    }
+
+    private static bool NeedsTouchConsent(LaunchOptions options) =>
+        options.Mode.HasFlag(Mode.Touch) || options.Game.Key == "hk4e" && options.Mode == Mode.Both;
+
+    private string ChangeTouch(string command)
+    {
+        if (command is "touch:nap:on" or "touch:hyg:on" or "touch:hk4e:on" or "touch:hkrpg:on")
+        {
+            var key = command.Split(':')[1];
+            if (!installed[key].Ready) return "notReady";
+            if (starting.ContainsKey(key) || tracked.ContainsKey(key)) return "alreadyRunning";
+        }
+        var result = touch.Apply(command);
+        if (result=="touchSaved" && !touch.Current.Allows("hyg")) planetLaunch=null;
+        return result;
+    }
+
+    private void Scan(CancellationToken token)
+    {
+        touch.Load();
+        using (var launcher = source.Official()) official = launcher.Item;
+        foreach (var product in Product.All)
+        {
+            token.ThrowIfCancellationRequested();
+            using var verified = source.Game(product, catalog[product]);
+            installed[product.Key] = verified.Item;
+        }
+        RefreshRunning(RailRefresh.Requested);
+        initialized = true;
+    }
+
+    private enum RailRefresh { Requested, Passive, OtherGame }
+
+    private void RefreshRunning(RailRefresh reason)
+    {
+        var paths = installed.Values.Where(t => t.Ready).Select(t => t.Path!).ToArray();
+        var running = offline ? new Dictionary<string, int>() : GameProcesses.Find(paths);
+        foreach ((string key, var entry) in installed)
+        {
+            if (starting.TryGetValue(key, out var request) &&
+                (!entry.Ready || running.ContainsKey(request.Path) || !string.Equals(request.Path, entry.Path, StringComparison.OrdinalIgnoreCase)))
+                starting.Remove(key);
+            if (entry.Ready && running.TryGetValue(entry.Path!, out int pid))
+            {
+                tracked[key] = pid;
+                if (key=="hkrpg") railRecovery=null; // A verified owner resumes normal tracking.
+            }
+            else if (key=="hkrpg" && graphics!=null && entry.Ready) continue; // Retain the PID for the exit check.
+            else if (!entry.Ready || !GameProcesses.Alive(tracked.GetValueOrDefault(key), entry.Path!)) tracked.Remove(key);
+        }
+        // A focus probe can observe game exit before the next timer tick.
+        if (reason!=RailRefresh.OtherGame || (railRecovery==null && tracked.ContainsKey("hkrpg")))
+            RecoverGraphicsIfIdle(automatic:reason!=RailRefresh.Requested);
+    }
+
+    // One exit gate for stale markers, focus changes, failed launches and normal exits.
+    // Keep the old PID on an incomplete check so the next poll checks it again.
+    private string? RecoverGraphicsIfIdle(bool beforeLaunch=false,bool automatic=false)
+    {
+        const string key="hkrpg";
+        if (graphics==null || starting.ContainsKey(key)) return null;
+        // Keep the marker and last known PID after the bounded retry window.
+        // Only an explicit request or a verified running game can reopen it.
+        if (automatic && railRecovery!=null)
+        {
+            if (!PollRail) return null;
+            railRetriesLeft--;
+        }
+        else railRetriesLeft=RailRetryLimit;
+        try
+        {
+            if (installed[key] is not { Ready: true, Path: { } path })
+            {
+                // An update or missing registration requires a rescan, not a blind restore.
+                railRecovery=graphics.PendingRestore ? "unknown" : null;
+                return null;
+            }
+            int previous=tracked.GetValueOrDefault(key);
+            if (!beforeLaunch && previous==0 && railRecovery==null && !graphics.PendingRestore) return null;
+            int? pid;
+            try { pid=(railProbe ?? GameProcesses.Probe)(path,previous); }
+            catch (Exception e) when (InstallPolicy.SafeFailure(e) || e is DllNotFoundException or EntryPointNotFoundException)
+            { pid=null; }
+            if (pid is null or <0)
+            {
+                railRecovery="unknown";
+                return "railStateUnknown";
+            }
+            railRecovery=null;
+            if (pid>0)
+            {
+                tracked[key]=pid.Value;
+                return "alreadyRunning";
+            }
+            tracked.Remove(key);
+            if (graphics.Restore()) return null;
+        }
+        catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) {}
+        railRecovery="failed";
+        return "graphicsChanged";
+    }
+
+    private int? RailConfiguredFps()
+    {
+        if (graphics == null || railRecovery!=null || !tracked.ContainsKey("hkrpg") || !installed["hkrpg"].Ready) return null;
+        try { return graphics.Quality == 0 ? graphics.Current?.Fps : null; }
+        catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { return null; }
+    }
+
+    private string StartGame(LaunchOptions options, CancellationToken token)
+    {
+        var game = options.Game;
+        if (starting.ContainsKey(game.Key)) return "alreadyStarting";
+        var previous = installed[game.Key];
+        if (!previous.Ready) return previous.Status == InstallStatus.Update ? "update" : "notReady";
+        using var check = source.Game(game, catalog[game]);
+        var target = installed[game.Key] = check.Item;
+        if (!target.Matches(previous) || !check.PathStillMatches)
+        {
+            tracked.Remove(game.Key);
+            return target.Status == InstallStatus.Update ? "update" : "changed";
+        }
+        string path = target.Path!;
+        if (game.Key=="hkrpg" && graphics!=null)
+        {
+            if (RecoverGraphicsIfIdle(beforeLaunch:true) is string blocked) return blocked;
+        }
+        else
+        {
+            if (GameProcesses.Alive(tracked.GetValueOrDefault(game.Key), path)) return "alreadyRunning";
+            if (GameProcesses.Find(path).TryGetValue(path, out int existing))
+            {
+                tracked[game.Key] = existing;
+                return "alreadyRunning";
+            }
+            tracked.Remove(game.Key);
+        }
+        token.ThrowIfCancellationRequested();
+        if (!check.PathStillMatches) return "changed";
+        if (options.Mode.HasFlag(Mode.Touch))
+        {
+            if (frameRoot == null || !touch.Load().Allows(game.Key)) return "touchLocked";
+            try
+            {
+                bool both = game.Key=="hyg" && options.Mode==Mode.TouchFps;
+                if (both && FrameTool.Planet.Conflict()) return "toolConflict";
+                var args = TouchTool.Arguments(options, path, check);
+                using var companion = new TouchTool(frameRoot);
+                var launch = Request(companion.PathName);
+                foreach (var arg in args) launch.ArgumentList.Add(arg);
+                string result = StartVerified(options, check, launch, token, companion);
+                if (both && result=="touchStarting") planetLaunch = starting[game.Key];
+                return result;
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "cancelled"; }
+            catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return "touchFailed"; }
+        }
+        if (FrameTool.For(options) is { } tool)
+        {
+            if (frameRoot == null) return "toolMissing";
+            try
+            {
+                if (tool.Conflict()) return "toolConflict";
+                string runtime = DesktopRuntime.SystemRoot();
+                if (!DesktopRuntime.HasDesktop(runtime, 10) && !DesktopRuntime.HasDesktop(runtime, 8))
+                    return "toolRuntime";
+                using var component = tool.Prepare(frameRoot, options, path, check);
+                token.ThrowIfCancellationRequested();
+                if (!check.PathStillMatches) return "changed";
+                if (!WindowsTrust.SamePath(component)) return "toolChanged";
+                if (tool.Conflict()) return "toolConflict";
+                if (NeedsTouchConsent(options) && !touch.Load().Allows(game.Key)) return "touchLocked";
+                int toolPid = starter.Start(tool.StartInfo(component.Name, runtime));
+                if (toolPid <= 0) return "toolFailed";
+                starting[game.Key] = (path, Now + 45000);
+                return "toolStarting";
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "cancelled"; }
+            catch (FrameIntegrityException e) { return e.Unexpected ? "toolUnexpected" : "toolIntegrity"; }
+            catch (UnauthorizedAccessException) { return "toolAccess"; }
+            catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return "toolFailed"; }
+        }
+        return StartVerified(options, check, Request(path), token);
+    }
+
+    private string StartVerified(LaunchOptions options, VerifiedFile check, ProcessStartInfo request,
+        CancellationToken token, TouchTool? companion = null)
+    {
+        var game = options.Game;
+        bool rail = game.Key == "hkrpg";
+        bool needsFps = rail && options.Mode.HasFlag(Mode.Fps);
+        bool needsProfile = needsFps || rail && options.Mode.HasFlag(Mode.Mobile);
+        token.ThrowIfCancellationRequested();
+        if (!check.PathStillMatches) return "changed";
+        if (companion is { Unchanged: false }) return "touchChanged";
+        if (companion != null && !touch.Load().Allows(game.Key)) return "touchLocked";
+        StarRailProfile? profile = null;
+        if (rail && graphics != null)
+        {
+            try
+            {
+                if (graphics.PendingRestore)
+                {
+                    railRecovery="failed";
+                    return "graphicsChanged";
+                }
+                if (needsFps)
+                {
+                    if (graphics.Quality is not int preset) return "graphicsMissing";
+                    if (preset != 0) return "graphicsPreset";
+                }
+                if (needsProfile) profile = graphics.Current;
+            }
+            catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return "graphicsMissing"; }
+        }
+        if (needsProfile && profile == null) return "graphicsMissing";
+        if (companion == null)
+            foreach (var value in options.Arguments(profile)) request.ArgumentList.Add(value);
+        bool rollback = false;
+        try
+        {
+            if (needsFps)
+            {
+                rollback = true;
+                try { if (!graphics!.Apply(profile!)) return "graphicsChanged"; }
+                catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return "graphicsChanged"; }
+            }
+            token.ThrowIfCancellationRequested();
+            if (!check.PathStillMatches) return "changed";
+            if (companion is { Unchanged: false }) return "touchChanged";
+            if (companion != null && !touch.Load().Allows(game.Key)) return "touchLocked";
+            int pid = starter.Start(request);
+            if (pid <= 0) return "startFailed";
+            if (companion == null) tracked[game.Key] = pid;
+            else starting[game.Key] = (check.Item.Path!, Now + 45000);
+            rollback = false;
+            return companion == null ? "started" : "touchStarting";
+        }
+        finally { if (rollback) RecoverGraphicsIfIdle(); }
+    }
+
+    // Only an explicit two-option launch can schedule this step. A focus probe
+    // may notice the game before the periodic poll does, so use the same gate.
+    private (string Path, long Until)? planetLaunch;
+    internal event Action<string>? PlanetResult;
+
+    private async Task ContinuePlanetLaunch(CancellationToken token)
+    {
+        const string key = "hyg";
+        if (planetLaunch is not { } pending || starting.ContainsKey(key)) return;
+        planetLaunch=null;
+        if (Now >= pending.Until || !tracked.TryGetValue(key,out var pid)) return;
+        var result = await Task.Run(() =>
+        {
+            var tool=FrameTool.Planet;
+            var game=Product.Find(key)!;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (frameRoot == null || !touch.Load().Allows(key)) return "cancelled";
+                using var current = source.Game(game, catalog[game]);
+                bool CanContinue() => current.Item.Matches(installed[key]) && current.PathStillMatches &&
+                    string.Equals(current.Item.Path, pending.Path, StringComparison.OrdinalIgnoreCase) &&
+                    GameProcesses.Alive(pid, pending.Path) && !tool.Conflict(gameAlreadyStarted:true);
+                if (!CanContinue()) return "unavailable";
+                string runtime=DesktopRuntime.SystemRoot();
+                if (!DesktopRuntime.HasDesktop(runtime,10) && !DesktopRuntime.HasDesktop(runtime,8))
+                    return "unavailable";
+                using var component=tool.Prepare(frameRoot,new LaunchOptions(game,Mode.TouchFps),pending.Path,current);
+                token.ThrowIfCancellationRequested();
+                if (Now >= pending.Until || !touch.Load().Allows(key)) return "cancelled";
+                if (!WindowsTrust.SamePath(component) || !CanContinue()) return "unavailable";
+                return starter.Start(tool.StartInfo(component.Name,runtime)) > 0 ? "requested" : "failed";
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode==1223) { return "cancelled"; }
+            catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return "failed"; }
+        },token);
+        PlanetResult?.Invoke(result);
+    }
+
+    private string FocusGame(Product game, CancellationToken token)
+    {
+        var key = game.Key;
+        if (starting.ContainsKey(key)) return "alreadyStarting";
+        if (offline || focusWindow == null || !tracked.TryGetValue(key, out int pid))
+            return "focusUnavailable";
+        var previous = installed[key];
+        if (!previous.Ready) return "focusUnavailable";
+        using var check = source.Game(game, catalog[game]);
+        if (!check.Item.Matches(previous) || !check.PathStillMatches)
+        {
+            installed[key] = check.Item;
+            tracked.Remove(key);
+            return "changed";
+        }
+        token.ThrowIfCancellationRequested();
+        var path = check.Item.Path!;
+        bool focused=GameProcesses.Alive(pid,path) && focusWindow(pid,path);
+        if (focused || GameProcesses.Alive(pid,path))
+        {
+            if (key=="hkrpg") railRecovery=null;
+            return focused ? "focused" : "focusUnavailable";
+        }
+        // The process can exit or hand over to a successor during the click.
+        // Keep tracking a verified successor without activating it by surprise.
+        if (key=="hkrpg" && graphics!=null) RecoverGraphicsIfIdle();
+        else if (GameProcesses.Find(path).TryGetValue(path, out int next) && GameProcesses.Alive(next, path))
+            tracked[key] = next;
+        else tracked.Remove(key);
+        return "focusUnavailable";
+    }
+
+    private string OpenOfficial(CancellationToken token)
+    {
+        using var check = source.Official();
+        var previous = official;
+        official = check.Item;
+        if (!check.Item.Matches(previous) || !check.PathStillMatches) return "officialChanged";
+        token.ThrowIfCancellationRequested();
+        starter.Start(Request(check.Item.Path!));
+        return "openedOfficial";
+    }
+
+    private static ProcessStartInfo Request(string path) => new()
+    {
+        FileName = path,
+        WorkingDirectory = Path.GetDirectoryName(path)!,
+        UseShellExecute = true,
+        Verb = "open",
+        ErrorDialog = false
+    };
+
+    private (string? Result, string? Key) Poll()
+    {
+        bool changed = false;
+        var previousRecovery=railRecovery;
+        bool hadRail=tracked.ContainsKey("hkrpg");
+        bool checkRail=PollRail || starting.ContainsKey("hkrpg");
+        string? timeout = null;
+        foreach (var (key, request) in starting.ToArray())
+        {
+            if (GameProcesses.Find(request.Path).TryGetValue(request.Path, out int gamePid)
+                && GameProcesses.Alive(gamePid, request.Path))
+            {
+                tracked[key] = gamePid;
+                starting.Remove(key);
+                changed = true;
+            }
+            else if (Now >= request.Until)
+            {
+                starting.Remove(key);
+                timeout = key;
+            }
+        }
+        foreach ((string key, int pid) in tracked.ToArray())
+        {
+            string? path = installed[key].Path;
+            if (key=="hkrpg" && graphics!=null && installed[key].Ready) continue;
+            if (path != null && GameProcesses.Alive(pid, path)) continue;
+            if (path != null && GameProcesses.Find(path).TryGetValue(path, out var successor))
+                tracked[key] = successor;
+            else { tracked.Remove(key); changed = true; }
+        }
+        if (checkRail) RecoverGraphicsIfIdle(automatic:true);
+        if (previousRecovery!=railRecovery || hadRail!=tracked.ContainsKey("hkrpg")) changed=true;
+        if (timeout != null && !tracked.ContainsKey(timeout)) return ("toolTimeout", timeout);
+        if (timeout != null || RailConfiguredFps() != lastRailFps) changed = true;
+        return (changed ? "running" : null, null);
+    }
+
+    private string Snapshot(string result, string? key)
+    {
+        // A settings readback is not a measurement of rendered frames.
+        lastRailFps = RailConfiguredFps();
+        object Item(Install value) => new
+        {
+            status = value.Status.ToString().ToLowerInvariant(),
+            version = value.Version, latest = value.Latest, preload = value.Preload, online = value.Online,
+            pinned = value.Pinned, path = value.Ready ? value.Path : null
+        };
+        return JsonSerializer.Serialize(new
+        {
+            type = "library", result, key, touchEnabled = touch.Current.Enabled, railRecovery,
+            official = Item(official),
+            games = Product.All.Select(p => new
+            {
+                key=p.Key, running=tracked.ContainsKey(p.Key), starting=starting.ContainsKey(p.Key), info=Item(installed[p.Key]),
+                configuredFps=p.Key == "hkrpg" ? lastRailFps : null,
+                touch=touch.Current.Allows(p.Key),
+                modes=new[]{"fps","mobile","dx12","touch"}.Where(x=>Allowed($"play:{p.Key}:{x}"))
+            })
+        });
+    }
+}

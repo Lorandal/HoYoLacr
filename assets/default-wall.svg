@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="sky" x2=".86" y2="1">
+      <stop stop-color="#203657"/><stop offset=".58" stop-color="#607ba8"/><stop offset="1" stop-color="#c3cee2"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#e7e6ff" stop-opacity=".75"/><stop offset="1" stop-color="#d9edff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#dae8ff" stop-opacity="0"/><stop offset="1" stop-color="#d3d8ff" stop-opacity=".35"/>
+    </linearGradient>
+    <path id="star" d="M0-9C1-2 2-1 8 0 2 1 1 2 0 9-1 2-2 1-8 0-2-1-1-2 0-9" fill="#f4f6ff"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1600v900H0z"/>
+  <ellipse cx="1260" cy="375" rx="700" ry="590" fill="url(#glow)"/>
+  <g transform="rotate(-24 1040 430)">
+    <ellipse cx="1075" cy="370" rx="840" ry="191" fill="none" stroke="#f2f7ff" stroke-opacity=".24"/>
+    <ellipse cx="1075" cy="350" rx="950" ry="186" fill="url(#edge)"/>
+    <ellipse cx="1075" cy="133" rx="1370" ry="422" stroke="white" stroke-opacity=".21" fill="url(#edge)"/>
+  </g>
+  <g opacity=".78">
+    <use href="#star" x="885" y="177"/><use href="#star" x="1100" y="525"/><use href="#star" x="483" y="434"/>
+    <use href="#star" x="1400" y="172"/><use href="#star" x="298" y="269"/>
+    <g fill="#fff"><circle cx="546" cy="335" r="1.5"/><circle cx="723" cy="560" r="2"/><circle cx="1190" cy="98" r="2"/><circle cx="999" cy="337" r="2"/><circle cx="740" cy="94" r="1.7"/><circle cx="1220" cy="520" r="1.8"/><circle cx="353" cy="160" r="2"/><circle cx="69" cy="335" r="1.5"/></g>
+  </g>
+</svg>

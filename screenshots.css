@@ -1,0 +1,145 @@
+/* The grid and the image viewer share the launcher's type and controls. */
+.shotPage{
+ --shot-pad:clamp(18px,2.1vw,40px);--shot-gap:clamp(10px,1vw,20px);
+ position:absolute;inset:0;display:flex;flex-direction:column;
+ padding:var(--shot-pad) 0 0;background:linear-gradient(145deg,#f0f3fa,#e9edf5 75%);
+}
+.shotPage .pageHead{padding:0 var(--shot-pad);gap:12px;min-height:42px;margin-bottom:clamp(16px,2.5vh,28px)}
+.shotTitle,.shotTools,.shotViewer header,.shotViewer header>div,.shotViewer footer{display:flex;align-items:center}
+.shotTitle{flex-wrap:wrap;gap:3px 15px;min-width:0}
+.shotTitle>span{color:#58657b;font-size:14px}
+.shotPage .pageHead .shotTools,.shotTools{gap:9px;flex:none}
+.shotTool{
+ min-height:42px;gap:7px;padding:0 15px;font-size:15px;font-weight:430;
+ border-radius:14px;background:white;color:#394762;box-shadow:0 2px 6px #17295006;
+}
+.shotTool:hover:not(:disabled){background:#e1e8fe;color:#3656db}
+.shotTool.shotAccent{color:white;background:var(--blue)}
+.shotTool.shotAccent:hover:not(:disabled){color:white;background:var(--press)}
+.shotTool.shotIcon{width:42px;padding:0}
+.shotIcon>span{display:none}
+.shotScroll{
+ flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+ padding:0 calc(var(--shot-pad) - 11px) var(--shot-pad) var(--shot-pad);
+ scrollbar-gutter:stable;--lacr-scroll-ink:transparent;
+}
+.shotScroll:focus-visible{outline-offset:-2px}
+.shotScroll:hover{--lacr-scroll-ink:rgb(51 65 91 / 20%)}
+.shotScroll:is(.scrollingNow,:focus-visible,:has(:focus-visible)){--lacr-scroll-ink:rgb(51 65 91 / 42%)}
+.shotList{width:100%;position:relative;overflow-anchor:none}
+.shotDay{position:absolute;inset-inline:0}
+.shotDay h2{font-size:clamp(16px,1.17vw,21px);height:var(--shot-heading);margin:0;line-height:1.5;color:#3d4961}
+.shotGrid{
+ display:grid;grid-template-columns:repeat(var(--shot-cols),minmax(0,1fr));gap:var(--shot-gap);
+ grid-template-rows:var(--shot-height);
+}
+.shotCell{position:relative;min-height:0;min-width:0}
+.shotThumb{
+ position:relative;isolation:isolate;overflow:hidden;width:100%;min-width:0;height:100%;min-height:0;
+ border-radius:clamp(12px,1.1vw,19px);background:#dde4ef;color:white;
+ box-shadow:0 2px 6px #1827450d;scroll-margin:9px;touch-action:manipulation;
+}
+.shotThumb>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.shotThumb:before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,transparent 59%,#0d14256e)}
+.shotThumb time{position:absolute;left:13px;bottom:10px;z-index:2;font-size:13px;font-weight:450;text-shadow:0 1px 4px #0006}
+.shotCell .shotPick,.shotCell .shotView{
+ position:absolute;right:0;top:0;z-index:2;width:44px;height:44px;padding:0;border-radius:14px;
+ color:white;background:transparent;
+}
+.shotPick i{
+ display:grid;place-items:center;width:24px;height:24px;
+ border-radius:50%;color:transparent;background:#14213c45;border:2px solid white;box-shadow:0 1px 5px #101f4142;
+}
+.shotPick[aria-pressed=true] i{color:white;background:var(--blue)}
+.shotCell .shotView{
+ display:none;top:auto;bottom:8px;right:8px;width:auto;height:34px;padding:0 14px;
+ background:#101b36ab;font-size:14px;border-radius:11px;backdrop-filter:blur(8px);
+}
+.shotPage.selecting .shotView{display:flex}
+.shotCell .shotView:hover{background:#101b36de}
+.shotPick:focus-visible,.shotView:focus-visible{outline-color:white;outline-offset:-4px}
+@media(hover:hover){
+ .shotPage:not(.selecting) .shotCell:not(:hover):not(:focus-within) .shotPick{opacity:0;pointer-events:none}
+ .shotPick[aria-pressed=false]:not(:disabled):hover i{background:#14213ca6;box-shadow:0 0 0 2px #ffffff65}
+}
+.shotThumb[aria-pressed=true]:after,.shotThumb:focus-visible:after{
+ content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;
+ background:rgb(51 82 198 / 13%);box-shadow:inset 0 0 0 3px var(--blue),inset 0 0 0 5px #fffc;
+}
+.shotThumb:focus-visible{outline-offset:2px}
+.shotThumb:disabled{opacity:1}
+.shotBroken{display:none;gap:8px;align-items:center;color:#53627b;font-size:14px}
+.failed>.shotBroken{display:flex}
+.failed>img{display:none}
+.shotEmpty{height:100%;display:grid;justify-items:center;align-content:center;gap:8px;text-align:center}
+.shotEmpty p{color:var(--muted);font-size:15px}
+.shotEmpty .shotTool{margin-top:12px}
+.shotArt{display:grid;place-items:center;position:relative;isolation:isolate;margin-bottom:16px;color:#5c73cd;width:94px;height:74px}
+.shotArt:before,.shotArt:after{content:"";position:absolute;inset:0;z-index:-1;border-radius:17px;background:#c0d1f9;transform:rotate(-12deg) translate(-6px,-5px)}
+.shotArt:after{transform:rotate(5deg);background:linear-gradient(145deg,white,#eef4ff);border:2px solid white;box-shadow:0 6px 19px #223a6814}
+.shotPage[aria-busy=true]:after,.shotViewer[aria-busy=true]:after{
+ content:"";position:absolute;left:0;top:0;width:100%;height:3px;
+ background:linear-gradient(90deg,transparent,#6686ff,transparent) center/50% 100% no-repeat;
+}
+
+/* Fit the actual WebView surface, including when the shell is scaled down. */
+.veil:has(.shotViewer){background:rgb(7 13 25 / 87%)}
+.dialog:has(.shotViewer){position:absolute;inset:0;width:auto;height:auto;min-width:0;outline:none}
+.shotViewer{
+ position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+ color:white;background:#090e1b85;--shot-inset:clamp(18px,2.4vw,42px);
+}
+.shotViewer header,.shotViewer footer{justify-content:space-between;gap:18px;padding:10px var(--shot-inset)}
+.shotViewer header>div{min-width:0;gap:20px}
+.shotViewer header strong{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:17px}
+.shotViewer header span,.shotViewer footer>span{flex:none;color:#d2daea;font-size:14px}
+.shotViewer footer{min-height:68px}
+.shotViewer .glyph,.shotViewer .shotTool,.shotStep{background:#ffffff19;color:white}
+.shotViewer .glyph:hover,.shotViewer .shotTool:hover:not(:disabled),.shotStep:hover:not(:disabled){background:#ffffff30;color:white}
+.shotViewer .shotToggle[aria-pressed=true]{background:var(--blue)}
+.shotViewer :focus-visible{outline-color:#adcaff}
+.shotCanvas{position:relative;min-height:0;min-width:0;overflow:hidden}
+.shotStage{position:absolute;inset:0 74px;display:grid;place-items:center;overflow:hidden;--lacr-scroll-ink:#fffa}
+.shotImage{width:100%;height:100%;min-width:0;min-height:0;cursor:zoom-in}
+.shotImage img,.shotImage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.shotImage[aria-busy=true]{cursor:progress}
+.shotImage[aria-busy=true] img{visibility:hidden}
+.shotImage.failed{cursor:default}
+.shotLoading{display:none}
+.shotImage[aria-busy=true] .shotLoading{display:block;position:relative;color:white;font-size:14px}
+.shotImage[aria-busy=true] canvas~.shotLoading{
+ position:absolute;bottom:12px;background:#090e1bba;border-radius:12px;padding:5px 12px
+}
+@media(prefers-reduced-motion:no-preference){
+ .shotImage[aria-busy=true] canvas~.shotLoading{transition:opacity .12s ease-out .18s}
+ @starting-style{.shotImage[aria-busy=true] canvas~.shotLoading{opacity:0}}
+}
+.shotImage:active:not(:disabled){transform:none}
+.shotImage .shotBroken{color:white}
+.shotImage:disabled{opacity:1}
+.shotStage.zoomed{overflow:auto;display:block;overscroll-behavior:contain}
+.shotStage.zoomed .shotImage{width:max-content;height:max-content;min-width:100%;min-height:100%;cursor:zoom-out}
+.shotStage.zoomed img{position:static;width:auto;height:auto}
+.shotStep{position:absolute;top:calc(50% - 24px);left:14px;width:48px;height:48px;border-radius:50%}
+.shotStep:last-child{left:auto;right:14px}
+.shotStep:disabled{opacity:.24}
+@media(max-width:1150px){
+ .shotPage .pageHead .shotTools,.shotTools{gap:6px}
+ .shotTool{min-height:40px;padding-inline:12px;font-size:14px}
+ .shotTitle{gap:2px 9px}
+ .shotViewer footer>span{font-size:13px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .shotThumb img{transition:transform .25s var(--ease)}
+ .shotPick{transition:opacity .15s var(--ease)}
+ .shotScroll{transition:--lacr-scroll-ink .18s ease-out}
+ .shotPage[aria-busy=true]:after,.shotViewer[aria-busy=true]:after{animation:shotBusy 1.35s ease-in-out infinite alternate}
+ @keyframes shotBusy{from{background-position:-100% 0}to{background-position:200% 0}}
+ @media(hover:hover){.shotThumb:not(:disabled):hover img{transform:scale(1.035)}}
+}
+@media(forced-colors:active){
+ .shotThumb[aria-pressed=true]{outline:3px solid Highlight;outline-offset:1px}
+ .shotThumb time,.shotPick i{background:Canvas;color:CanvasText}
+ .shotPick[aria-pressed=false] i svg{visibility:hidden}
+ .shotTool,.shotStep,.shotView{border:1px solid ButtonText}
+}

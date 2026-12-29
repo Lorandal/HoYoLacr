@@ -1,0 +1,28 @@
+.giftDot{position:absolute;right:-1px;top:-1px;width:9px;height:9px;border-radius:50%;background:#ff4248;box-shadow:0 0 0 1.5px #fff;pointer-events:none}
+.artTools .giftDot{box-shadow:0 0 0 1.5px #17243c8c}
+.giftHeader{position:sticky;top:0;background:#f2f3f6;z-index:1}
+.giftBar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 15px 5px;color:#58647c;font-size:14px}
+.giftHeading{display:flex;align-items:center;gap:11px;min-width:0;overflow-wrap:anywhere}
+.giftHeading .game-img{width:40px;height:40px;border-radius:12px}
+.giftHeading b{display:block;color:var(--ink);font-weight:515;font-size:17px;line-height:1.4}
+.giftHeading p{font-size:13px;line-height:1.45;margin-top:1px}
+.giftRefresh:hover{background:#e4e8f2}
+.giftMeta .ending{color:#be3736;font-weight:465}
+.giftRefresh{min-height:40px;gap:6px;padding:0 12px;border-radius:14px;color:#3659df;font-weight:450;font-size:15px}
+.giftRefresh[aria-disabled=true]{cursor:default;color:#64718a}
+.giftLine{display:grid;gap:7px 12px;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:16px var(--pad);position:relative;scroll-margin-top:72px}
+.giftLine+.giftLine:before{content:"";height:1px;position:absolute;inset:0 var(--pad) auto;background:var(--line)}
+.giftMain,.giftMeta{overflow-wrap:anywhere}
+.giftMain p{color:#47516a;margin-top:4px;font-size:15px}
+.giftCode{display:block;user-select:text;cursor:text;white-space:pre-wrap;font-size:18px;font-weight:570;line-height:1.4;scroll-margin-top:76px}
+.giftCopy{background:#e9efff;color:#3456dc;width:78px;min-height:40px;border-radius:14px;font-weight:470;scroll-margin-top:76px;align-self:start}
+.giftCopy:hover{background:#dce5ff}
+.giftCopy.copied{color:#14644e;background:#def5eb}
+.giftMeta{grid-column:1/-1;display:flex;align-items:baseline;gap:2px 10px;flex-wrap:wrap;justify-content:space-between;color:#626d83;font-size:14px}
+.giftMain .giftHelp{color:#ab412d;font-size:14px}
+.giftFoot{font-size:14px;color:#59657a;text-align:center}
+.giftFoot:empty{display:none}
+.giftEmpty{display:flex;align-items:center;flex-direction:column;gap:8px;padding:28px 16px;text-align:center}
+.giftEmpty p{color:#59657a}
+@media(prefers-reduced-motion:reduce){.giftRefresh.spin svg{animation:none}}
+@media(forced-colors:active){.giftDot{background:Highlight;border:1px solid CanvasText}.giftCopy{border:1px solid ButtonText}}

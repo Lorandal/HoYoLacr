@@ -1,0 +1,8 @@
+* -text
+*.cs diff=csharp
+*.webp binary
+*.png binary
+*.jpg binary
+*.zip binary
+*.ttf binary
+*.ico binary

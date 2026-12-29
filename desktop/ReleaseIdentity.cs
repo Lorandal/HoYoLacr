@@ -1,0 +1,8 @@
+namespace Lacr;
+
+// Public key pinned by the installer. The release signer is kept outside the project.
+internal static class ReleaseIdentity
+{
+    internal const string PublicKey="MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxnxsSBzMWyIIjtW0he0N8OSB50fisa+3FGa+BiWerOem/yVTsxLN/YuYshmt1jdnaAJ8MUH5IJSF/IE7eC2e6a7EdWkH0c8NUexU+H7bxZujnNem1HY1bPuK8uu7gWzSHbS+XZJIz+yYziBwKoFmQaTkYZi3gqg7hYQUflGnAxHIWkBHkzExnTy3cdsnzulnnlmegUZvduQwoArldnI4pYrRxkYODE7gU3LVMqqnPBWSjC6oJDgHDtEaHGFBqodQUBGySP5zitRu9qTyB/jVNG4CtQHQXRr4bb8QcVrYwg1tWPdFQlyewKfRK0mnthqtCVfxVq2S6bRAphN72irAesFhcoQQVqhWK8rw+N9Scq2vscKUdXKHZ/hjpwnK3q+qqpYxMncwAU2wh0VB7xz8MHq8TVZyQh98PNcm6b9SSb+p0qwNkFhIweyxgW37dODY0ODfmzRbRVe2UltMXEG+8ec/bng52HFtWWgz6cqd2ZaVFqW/S7sbBvIblk3kRXx1AgMBAAE=";
+    internal const string CertificateSHA256="E1DC6C49143308643957F968F9CFBE9D0E08F07F42C6591FA8865D10D96455D4";
+}

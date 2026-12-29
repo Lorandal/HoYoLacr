@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <LacrChannel>Beta</LacrChannel>
+    <LacrNumber>0.5.0.50</LacrNumber>
+    <LacrDate Condition="'$(LacrDate)'==''">$([System.DateTime]::UtcNow.AddHours(8).ToString('yyyyMMdd'))</LacrDate>
+    <Version>$(LacrNumber)</Version>
+    <FileVersion>$(LacrNumber)</FileVersion>
+    <AssemblyVersion>$(LacrNumber)</AssemblyVersion>
+    <InformationalVersion>$(LacrChannel).$(LacrNumber)_$(LacrDate)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="BuildTimeCN" Value="$(BuildTimeCN)" />
+    <AssemblyMetadata Include="SourceSha256" Value="$(SourceSha256)" />
+  </ItemGroup>
+</Project>
