@@ -49,7 +49,7 @@ internal static class DailyLoginWindow
         generate.Visibility=Visibility.Collapsed;
         surface.Actions.Children.Add(generate);
         TextBlock Label(string text,double size=14)=>new(){
-            Text=text,TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,
+            Text=text,TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Left,HorizontalAlignment=HorizontalAlignment.Center,
             Foreground=muted,FontSize=size,LineHeight=Math.Ceiling(size*1.55)
         };
         var body=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
@@ -165,13 +165,13 @@ internal static class DailyLoginWindow
                         return;
                     case "checking":
                         scanned=true;
-                        Update(wish?"正在核对扫码账号…":"正在核对本次登录的账号…");
+                        Update("正在核对扫码账号…");
                         return;
                     case "expired": failure=phase;Update("二维码已过期。");break;
-                    case "mismatch": failure=phase;Update(wish?"扫码账号不匹配，已停止读取。":"扫码账号与主账号不一致。本次登录已停止，请关闭窗口。");break;
+                    case "mismatch": failure=phase;Update(wish?"扫码账号不匹配，已停止读取。":"扫码账号与主账号不一致，已停止登录。");break;
                     case "limited": failure=phase;Update("请求次数过多，请稍后再试。");break;
-                    case "challenge": failure=phase;Update("需要额外验证。本次登录已停止，请在米游社 App 中按提示操作。");break;
-                    default: failure="error";Update("本次登录未完成，请检查网络或稍后再试。");break;
+                    case "challenge": failure=phase;Update("登录已停止。请按米游社 App 提示完成额外验证。");break;
+                    default: failure="error";Update("登录未完成，请检查网络或稍后重试。");break;
                 }
             }
             // Only a frozen bitmap crosses the dispatcher. Never queue the login text.

@@ -24,7 +24,7 @@ internal sealed partial class GiftCodes
     };
 
     internal static async Task<List<GiftCode>> Posts(string game,Func<string,CancellationToken,Task<string>> get,
-        DateTimeOffset now,CancellationToken ct)
+        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)
     {
         ct.ThrowIfCancellationRequested();
         // Only the two public, verified publishers. No player ID, article URL or next_offset comes from the UI or feed.
@@ -66,7 +66,7 @@ internal sealed partial class GiftCodes
             if(Announcements.Extract(game,id,post.Str("subject"),text,created,now) is {} gift)gifts.Add(gift);
         }
         ct.ThrowIfCancellationRequested();
-        return DistinctCodes(gifts,now);
+        return DistinctCodes(gifts,now,retainEnds);
     }
 
     private static class Announcements
@@ -77,8 +77,11 @@ internal sealed partial class GiftCodes
             @"国际服|海外|外服|港澳台|日服|美服|韩服|非国服|渠道服|B服|国服不|Global|测试服|体验服|先行服|内测|测试资格|保密|星空码|邀请码|一次性|单人码|[每一]人一码|仅限(?:回归|新|指定|获奖|中奖)|专属兑换码|个人兑换码|私信(?:发放|查收|领取)|单独发放|专用码|获奖者专用|请勿(?:分享|转发)|限量兑换|先到先得",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,Timeout);
         private static readonly Regex CodeLine=new(
-            @"^[ \t]*(?:国服)?(?:通用)?(?:兑换码|礼包码)[ \t]*[：:][ \t]*(?:\n[ \t]*)?(?<code>[a-zA-Z0-9]{6,32})(?:[ \t]*[（(](?<reward>[\u4e00-\u9fff0-9*×+、， ]{1,70})[）)])?[ \t]*$",
+            @"^[ \t]*(?:国服)?(?:通用)?(?:兑换码|礼包码)[ \t]*[：:][ \t]*(?:\n[ \t]*)?(?<code>[^\s()（）]{3,64})(?:[ \t]*[（(](?<reward>[\u4e00-\u9fff0-9*×+、， ]{1,70})[）)])?[ \t]*$",
             RegexOptions.Multiline,Timeout);
+        private static readonly Regex Instructions=new(
+            @"\A(?:暂无|暂未|未公布|敬请期待|请(?:前往|查看|见|参考|点击|在|先|登录|复制|关注|查收|领取|勿)|见(?:图|上图|下图|下方|上方|附件)|详见|扫描|仅限|点击(?:领取|查看)|前往游戏|游戏内领取|每人限|无兑换码)",
+            RegexOptions.NonBacktracking,Timeout);
         private static readonly Regex Present=new(@"赠礼[：:][ \t]*「(?<item>[\u4e00-\u9fff]{1,16})」[×*](?<count>[0-9]{1,6})[ \t]*\n[ \t]*兑换码[：:]",RegexOptions.None,Timeout);
 
         internal static GiftCode Gift(string game,string id,string code,DateTimeOffset? expires,string reward,bool dateOnly=false)=>
@@ -94,7 +97,8 @@ internal sealed partial class GiftCodes
             {
                 var insert=part.At("insert");
                 if(insert.ValueKind==JsonValueKind.String)text.Append(insert.GetString());
-                else text.Append('\n');
+                // An inline object cannot terminate a partial code or connect its label to the next text run.
+                else text.Append('\uFFFC').Append('\n');
             }
             return text.ToString().ReplaceLineEndings("\n");
         }
@@ -105,7 +109,8 @@ internal sealed partial class GiftCodes
             var line=CodeLine.Match(text);
             if(!line.Success||line.NextMatch().Success)return null;
             string code=line.Groups["code"].Value;
-            if(!code.Any(char.IsAsciiLetter))return null;
+            if(!Feeds.IsCode(code,announcement:true)||Instructions.IsMatch(code))return null;
+            text=text.Replace('\uFFFC','\n');
             if(!WrittenDeadline.TryRead(text,created,out var deadline)||deadline.From>now)return null;
             if(deadline.End==null&&(text.Contains("有效期")||text.Contains("截止")||text.Contains("失效")||text.Contains("过期")||
                 text.Contains("兑换时间")||text.Contains("兑换方式")||text.Contains("限时")))

@@ -88,12 +88,12 @@
     const data=video.get(g),items=galleries.get(g)?.options||[],item=chosen(g,items);
     const still=!!(item&&!item.dynamic&&(data?.choice||!items.some(x=>x.dynamic)));
     const disabled=motion.reduce.matches||still;
-    const detail=motion.reduce.matches?'系统已开启减少动态效果，当前使用静态背景。':
-      still?'这张背景仅提供静态图片。':!media.videoEnabled(g)?'当前使用静态背景。':
-      state.running.size?'游戏运行时暂停视频，退出游戏后自动恢复。':
-      data?.failed?'视频播放失败，已切换为静态背景。':data?.failedDownload?'视频下载失败，已保留静态背景。':
-      data?.offline&&!data?.url?'背景暂时无法更新，当前使用静态背景。':
-      data?.loading?'正在下载视频，完成后自动播放。':data?.local?'当前使用本地视频。':'返回主页后循环播放，离开主页时暂停。';
+    const detail=motion.reduce.matches?'系统已开启“减少动态效果”。':
+      still?'此背景仅有静态图片。':!media.videoEnabled(g)?'':
+      state.running.size?'游戏运行时暂停视频，退出后自动恢复。':
+      data?.failed?'视频播放失败，已改用静态背景。':data?.failedDownload?'视频下载失败，已保留静态背景。':
+      data?.offline&&!data?.url?'背景更新失败，暂用静态背景。':
+      data?.loading?'正在下载视频…':'';
     return {disabled,detail,enabled:!disabled&&media.videoEnabled(g)};
   }
   function syncVideoButton(){
@@ -102,7 +102,7 @@
     const {disabled,enabled,detail}=videoSettings(state.g);
     const changed=control.ariaPressed!==String(enabled)||control.disabled!==disabled;
     control.disabled=disabled;
-    control.title=disabled?detail:(enabled?'关闭':'开启')+'视频背景 · '+detail;
+    control.title=disabled?detail:(enabled?'关闭视频背景':'静态背景 · 继续播放')+(detail?' · '+detail:'');
     if(changed){
       control.ariaPressed=String(enabled);
       const mark=enabled?'<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M5 3v12m8-12v12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>':icon(disabled?'photo':'play',18);
@@ -121,14 +121,14 @@
         'wallChoice'+(active?' on':''),'aria-pressed="'+active+'" '+(!entry.image?'disabled':''));
     }).join('');
     const follow=!data?.local&&!data?.choice;
-    const fallback=list?.loading?'正在获取官方背景…':'暂无可用的官方背景';
+    const fallback=list?.loading?'正在加载官方背景…':list?.offline?'官方背景加载失败':'暂无可用的官方背景';
+    const retry=list?.offline||(!list?.loading&&(!items.length||items.some(x=>!x.image)))?button('retryGallery','重新加载','textBtn'):'';
     const header='<div class="panelTop wallTitle">'+glyph('backOptions','left','返回启动设置')+'<h2>背景选择</h2>'+glyph('dismiss','close','关闭')+'</div>';
     return header+group('',toggle('video','视频背景',enabled,detail,disabled))+
       '<section class="group wallGroup"><div class="wallHeading"><h3>'+games[g].name+'</h3>'+
       (items.length?button('chooseWall:auto',follow?icon('check',15)+'跟随版本':'恢复默认','textBtn',follow?'disabled':''):'')+
-      '</div><div class="card wallGrid">'+(rows||'<p class="wallEmpty">'+fallback+'</p>')+'</div>'+
-      (list?.offline||(!list?.loading&&(!items.length||items.some(x=>!x.image)))?
-        '<div class="wallNotice">'+(items.length?'部分背景暂时无法获取':'未获取到背景清单')+button('retryGallery','重新加载','textBtn')+'</div>':'')+
+      '</div><div class="card wallGrid">'+(rows||'<p class="wallEmpty">'+fallback+(retry?'　'+retry:'')+'</p>')+'</div>'+
+      (items.length&&retry?'<div class="wallNotice">'+(list?.offline?'更新失败，已保留上次的背景列表':'部分背景加载失败')+retry+'</div>':'')+
       '</section>'+group('本地背景',row('pickWall',data?.local?'更换本地视频':'选择本地视频','MP4 / WebM','folder')+
         (data?.local?row('clearWall','恢复官方背景','','reload'):''));
   }
@@ -149,7 +149,7 @@
       control.style.left='9px';control.style.right='auto';control.style.top='12px';
     }
     control.disabled=status==='loading';
-    const reason=status==='pictures'?'部分图片未能加载':feeds.has(g)?'更新失败，已保留上次资讯':'更新失败，正在显示内置资讯';
+    const reason=status==='pictures'?'资讯图片加载失败':feeds.has(g)?'更新失败，已保留上次资讯':'更新失败，当前显示内置资讯';
     control.title=control.disabled?'正在重新加载资讯':reason+' · 重新加载';
     control.setAttribute('aria-label',control.title);
   }
@@ -218,7 +218,7 @@
       if(data.offline&&data.type==='wall'){
         const pending=decoding.get(g),old=pending?.scene||video.get(g);
         if(data.selected&&!old?.loading){
-          if(g===state.g)notify('背景暂时无法加载，已保留原来的选择');
+          if(g===state.g)notify('背景加载失败，已保留原背景');
           return;
         }
         const fallback={...old,loading:false,offline:true,failedDownload:!!(old?.loading||old?.failedDownload)};
@@ -235,7 +235,7 @@
       decoding.delete(g);
       if(!ready){
         retryLater('wall:'+g);retryLater('still:'+g);
-        if(data.selected&&g===state.g)notify('背景图片读取失败，请重新加载');
+        if(data.selected&&g===state.g)notify('背景图片加载失败，请重试');
         return;
       }
       data=ticket.scene;
@@ -266,7 +266,7 @@
       }
       rows.set(g,{list,offline:data.offline,unavailable,at:data.events?Date.now():previous?.at});
       if(previous?.pending&&state.pane==='events'&&state.eventGame===g){
-        notify(data.offline?(old.length?'日程更新失败，已保留原有记录':'日程更新失败，请稍后重试'):missing?missing+'暂时无法更新':'活动日程已更新');
+        notify(data.offline?(old.length?'更新失败，已保留上次日程':'日程更新失败，请稍后重试'):missing?missing+'更新失败':'活动日程已更新');
       }
       if(state.pane==='events'&&state.eventGame===g)refresh();
     }
@@ -335,21 +335,21 @@
     if(type==='eventChooser')return chooseGame(false,eventGames);
     if(type!=='event'||!state.eventSelected)return null;
     const g=state.eventGame,e=state.eventSelected;
-    const label=e.outside?'社区活动':'游戏活动';
+    const label=[e.outside?'社区活动':'游戏活动',eventCategory(e.category)].filter(Boolean).join(' · ');
     const start=e.startNote?stamp(Date.parse(e.start))+' '+esc(e.startNote):display(Date.parse(e.start));
     const source=eventSource(e.link)?'<a class="primary" href="'+esc(e.link)+'" target="_blank" rel="noopener noreferrer">查看原文'+icon('out',16)+'</a>':'';
     const controls=source?'<div class="pair">'+button('dismiss','返回','secondary')+source+'</div>':
       e.outside?button('dismiss','返回','secondary full'):'<div class="pair">'+button('dismiss','返回','secondary')+
       button('playGame:'+g,window.lacrGames.playLabel(g),'primary',window.lacrGames.playAttributes?.(g)??(window.lacrGames.playDisabled(g)?'disabled':''))+'</div>';
     return '<div class="modal eventModal">'+(e.image?'<img class="eventBanner" src="'+esc(e.image)+'" alt="">':img(g+'.webp','eventBanner'))+
-      '<h2>'+esc(e.title)+'</h2><p>'+games[g].name+' · '+label+' · '+esc(e.category)+'<br>'+start+' – '+display(Date.parse(e.end))+
+      '<h2>'+esc(e.title)+'</h2><p class="eventMeta">'+games[g].name+' · '+label+'<br>'+start+' – '+display(Date.parse(e.end))+
       '（北京时间）</p>'+(e.text?'<p class="excerpt">'+esc(e.text)+'</p>':'')+controls+'</div>';
   }
   function events(){
     const g=state.eventGame,t=state.eventTab||0,record=rows.get(g),now=Date.now(),today=day(now);
     const missing=[...(record?.unavailable||[])].filter(([source])=>matchesScope(source==='community'))
       .map(([,name])=>name).join('、');
-    const when=record?.offline?(record.at?'上次更新 '+display(record.at):'暂时无法连接'):missing?missing+'暂时无法更新':'';
+    const when=record?.offline?(record.at?'更新失败，上次更新于 '+display(record.at)+'（北京时间）':'日程更新失败'):missing?missing+'更新失败':'';
     const loading=!record||record.pending;
     const list=(record?.list||[]).map((o,i)=>({...o,i,begin:Date.parse(o.start),finish:Date.parse(o.end)}))
       .filter(o=>day(o.begin)<=today+13&&day(o.finish)>=today-4&&matchesScope(o.outside))
@@ -374,7 +374,7 @@
            '<span class="lane"><span class="runBar c'+(e.i%4)+'" style="grid-column:'+(a+5)+'/'+(b+6)+'">'+(b-a>=4?stamp(e.begin)+' – '+stamp(e.finish):'')+'</span></span>'+
            '<span class="until '+(e.finish>now&&e.begin<=now&&day(e.finish)-today<=2?'soon':'')+'">'+label+icon('right',16)+'</span>','eventRow','title="'+esc(e.title)+'"');
          return eventRowLink(row,e.link,e.title);
-       }).join('')||'<p class="noEvents">'+(loading?'正在读取活动日程…':record?.offline?'暂时无法更新，请稍后重试。':missing?missing+'暂时无法更新，请稍后重试。':'此时间段暂无可确认日程的活动。')+'</p>'
+       }).join('')||'<p class="noEvents">'+(loading?'正在加载活动日程…':record?.offline?'日程更新失败，请稍后重试。':missing?missing+'更新失败，请稍后重试。':'当前筛选范围内暂无已确定时间的活动。')+'</p>'
      }</div></div>`;
   }
   document.addEventListener('visibilitychange',update);

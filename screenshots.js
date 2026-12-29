@@ -39,7 +39,7 @@
     const tools=album?.state==='preview'?'':selecting?
       tool('shotRefresh','reload','刷新','shotIcon')+
       tool('shotAll','',all?'取消全选':album.truncated?'全选已显示的截图':'全选')+
-      tool('shotExport','out',retrying?'重试未导出':'导出副本','shotAccent',!n)+
+      tool('shotExport','out',retrying?'重试导出':'导出副本','shotAccent',!n)+
       tool('shotSelect','','取消'):
       tool('shotFolder','folder','打开文件夹','',!available)+
       (total?tool('shotChoose','folderAdd','更改截图文件夹','shotIcon'):'')+
@@ -53,14 +53,14 @@
   function empty(){
     const locate=album?.state==='uninstalled'&&!album.custom&&!state.available.has(game);
     const [label,note]=({
-      preview:['在桌面版中浏览游戏截图','设计预览不会读取本机图片。'],
-      empty:['还没有游戏截图','使用游戏内拍照功能保存图片后，点击刷新。'],
-      missing:album?.custom?['原截图文件夹不存在','请更改截图文件夹，或恢复自动识别。']:
-        ['未找到截图文件夹','请先在游戏内保存一张截图，或手动选择截图文件夹。'],
-      uninstalled:locate?['尚未识别到'+games[game].name+'正式服','可定位已安装的游戏，或单独选择截图文件夹。']:
-        ['暂时无法验证游戏位置',state.update.has(game)?'请在米哈游启动器中更新游戏，或手动选择截图文件夹。':'请重新识别游戏，或手动选择截图文件夹。'],
-      denied:['无法读取截图文件夹','请检查本机的文件夹访问权限，再重试。'],
-      error:['暂时无法加载截图','请稍后刷新重试。']
+      preview:['请在桌面版查看截图','预览版不读取本机图片。'],
+      empty:['还没有游戏截图','在游戏内拍照保存后，点击「刷新」。'],
+      missing:album?.custom?['原截图文件夹不存在','请选择其他文件夹，或恢复自动识别。']:
+        ['未找到截图文件夹','在游戏内保存截图后，点击「刷新」。'],
+      uninstalled:locate?['未找到'+games[game].name+'正式服','也可直接选择截图文件夹。']:
+        ['无法确认游戏位置',state.update.has(game)?'请在米哈游启动器中更新游戏，或手动选择文件夹。':'请重新识别游戏，或手动选择文件夹。'],
+      denied:['无法读取截图文件夹','请检查文件夹权限，再点「刷新」。'],
+      error:['截图加载失败','点击「刷新」重试。']
     })[album?.state]||['正在读取截图',''];
     return '<div class="shotEmpty" role="status"><div class="shotArt">'+mark('photo',46)+'</div><h2>'+label+'</h2><p>'+note+'</p>'+
       (album&&album.state!=='preview'?'<div class="shotTools">'+
@@ -201,7 +201,7 @@
   function photoBody(item){
     return '<img src="'+source(item,true)+'" alt="'+esc(item.name)+'" draggable="false">'+
       '<span class="shotLoading" role="status">正在读取原图…</span>'+
-      '<span class="shotBroken">原图不可用，请返回后刷新。</span>';
+      '<span class="shotBroken">无法打开原图，请返回刷新。</span>';
   }
   function preview(){
     const item=current();
@@ -230,7 +230,7 @@
       for(const btn of el.querySelectorAll('button')){
         if(btn.dataset.do==='shotExport'){
           const label=pending?.action==='export'?'正在导出…':
-            el.classList.contains('shotViewer')?(selecting?'导出此图':'导出副本'):retrying?'重试未导出':'导出副本';
+            el.classList.contains('shotViewer')?(selecting?'导出此图':'导出副本'):retrying?'重试导出':'导出副本';
           btn.querySelector('span').textContent=btn.title=btn.ariaLabel=label;
         }
         if(pending&&!btn.disabled&&(pending.action==='export'||!['shotClose','shotChooser'].includes(btn.dataset.do))){
@@ -273,7 +273,7 @@
       pending=null;clearTimeout(deadline);
       if(!album||action==='scan'){resetList();clearSelection();album={state:'error',items:[],custom:album?.custom===true}}
       controls();
-      draw();notify('操作未完成，请刷新后重试');
+      draw();notify('操作失败，请刷新后重试');
     }
     if(action!=='export'&&action!=='choose')deadline=setTimeout(fail,action==='scan'?30000:120000);
     try{if(gallerySend(action,game,options)===false)fail()}catch{fail()}
@@ -282,13 +282,13 @@
     if(key===game&&active()&&album?.state==='uninstalled'&&!album.custom)request('scan');
   }
   function exportBusy(){
-    notify('正在导出截图，请等导出完成后再关闭启动器');
+    notify('截图导出完成后才能关闭启动器');
     return true;
   }
   function exportResult(op,m){
     if(m.state==='ok'&&m.count===op.ids.length){
       if(!op.single){clearSelection();repaintSelection()}
-      notify('已导出 '+m.count+' 张截图的副本');return;
+      notify('已导出 '+m.count+' 张截图副本');return;
     }
     if(!op.single&&m.state==='error'&&Array.isArray(m.retry)&&m.retry.length>0&&
       m.retry.length+m.count===op.ids.length&&m.retry.every((i,n)=>Number.isInteger(i)&&i>=0&&
@@ -297,10 +297,10 @@
       for(const i of m.retry)selected.add(op.ids[i]);
       selecting=retrying=true;
       repaintSelection();
-      notify('已导出 '+m.count+' 张，保留 '+selected.size+' 张未导出的截图');
+      notify('已导出 '+m.count+' 张，剩余 '+selected.size+' 张可重试');
       return;
     }
-    notify('未能导出，请检查文件和目标文件夹');
+    notify('导出失败，请检查原图和目标文件夹');
   }
   function applyScan(m){
     const valid=m.state==='ok'&&Array.isArray(m.items)&&m.items.length>0&&m.items.length<=30000&&
@@ -331,7 +331,7 @@
       scroller.scrollTop=rows[lookup[nextTop]].top+offset;
       scroll=scroller.scrollTop;paint();
     }
-    if(valid&&oldCount>selected.size)notify('已取消选择 '+(oldCount-selected.size)+' 张已变更或不在列表中的截图');
+    if(valid&&oldCount>selected.size)notify('截图已变更或移出列表，已取消选择 '+(oldCount-selected.size)+' 张');
   }
   function receive(m){
     if(!active()||!pending||m?.game!==game)return;
@@ -341,7 +341,7 @@
       clearTimeout(deadline);pending=null;controls();
       if(m.state==='cancel')return;
       if(op.action==='export'){exportResult(op,m);return}
-      if(m.state!=='ok')notify('操作未完成，请检查文件后重试');
+      if(m.state!=='ok')notify('操作失败，请检查截图和文件夹后重试');
       if(['choose','reset'].includes(op.action)&&m.state==='ok'){
         index=-1;clearSelection();resetList();album=null;draw();
       }
@@ -447,7 +447,7 @@
     if(!a.startsWith('shot'))return false;
     if(!active()||(!trusted&&!window.lacrDesktop?.inspect))return true;
     if(pending?.action==='export'){
-      if(a==='shotClose'||a==='shotSelect')notify('正在导出截图，请稍候');
+      if(a==='shotClose'||a==='shotSelect')notify('正在导出截图');
       return true;
     }
     if(a==='shotChooser'&&!panel){show('shotChooser');return true}

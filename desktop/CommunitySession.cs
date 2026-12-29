@@ -168,11 +168,11 @@ internal sealed class CommunitySession(Window owner, Grid stage, string root,Act
         top.Text=sms?instructions:forum?"正在打开米游社…":"正在打开米哈游通行证…";
         var actions=surface?.Actions??new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(12)};
         var cancel=surface?.Cancel??new SurfaceButton{Content="取消",IsCancel=true,Margin=new Thickness(0,0,10,0)};
-        var done=sms?LoginSurface.ActionButton("使用当前网页账号",true):new SurfaceButton{Content=forum?"已登录，检查版块":"已完成登录，读取角色",IsEnabled=false,
+        var done=sms?LoginSurface.ActionButton("使用当前网页账号",true):new SurfaceButton{Content=forum?"检查版块":"读取角色",IsEnabled=false,
             Background=new SolidColorBrush(Color.FromRgb(76,103,249)),Foreground=Brushes.White,BorderThickness=new Thickness(0)};
         var change=surface?.Switch;
         var message=new TextBlock{
-            Text="正在连接米哈游通行证…",TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,
+            Text="正在连接米哈游通行证…",TextAlignment=TextAlignment.Left,HorizontalAlignment=HorizontalAlignment.Center,TextWrapping=TextWrapping.Wrap,
             Margin=new Thickness(16),VerticalAlignment=VerticalAlignment.Center,
             Foreground=new SolidColorBrush(Color.FromRgb(81,94,121))
         };
@@ -247,9 +247,9 @@ internal sealed class CommunitySession(Window owner, Grid stage, string root,Act
             {
                 portal.Visibility=Visibility.Hidden;
                 top.Text=instructions;
-                message.Text="无法载入官方登录页，请检查网络后重试。";
+                message.Text="无法打开官方登录页，请检查网络后重试。";
             }
-            else top.Text="无法载入官方登录页，请检查网络后重试。";
+            else top.Text="无法打开官方登录页，请检查网络后重试。";
             if(sms){done.Content="重试";done.IsEnabled=true;done.Visibility=Visibility.Visible;}
         }
         void Retry(bool initial=false)
@@ -316,7 +316,7 @@ internal sealed class CommunitySession(Window owner, Grid stage, string root,Act
                 else if(form)top.Text=instructions;
                 else if(Environment.TickCount64-pendingSince>=15000)
                 {
-                    top.Text="请在官方页面完成登录，若页面空白可重新加载。";
+                    top.Text="若页面空白，请点击「重新加载」。";
                 }
             }
             catch(Exception ex)when(Community.IsFailure(ex)||ex is InvalidOperationException)
@@ -358,8 +358,8 @@ internal sealed class CommunitySession(Window owner, Grid stage, string root,Act
                             ("user.mihoyo.com" or "passport.mihoyo.com" or "account.mihoyo.com"
                             or "webstatic.mihoyo.com" or "account.miyoushe.com" or "passport.miyoushe.com"))
                     {e.Cancel=true;top.Text="已阻止离开官方登录页。";return;}
-                    top.Text=sms&&uri.Host=="user.mihoyo.com"?instructions:"https://"+uri.Host+(forum?"　·　请使用同一个米哈游账号登录，再点击右下角检查版块。":
-                        sms?"　·　在官方页面获取并输入验证码。":"　·　请在官方页面登录，完成后点击右下角读取角色。");
+                    top.Text=sms&&uri.Host=="user.mihoyo.com"?instructions:"https://"+uri.Host+(forum?"　·　请用同一米哈游账号登录，再点「检查版块」。":
+                        sms?"　·　请在此页面获取并输入验证码。":"　·　登录后点「读取角色」。");
                 };
                 c.NavigationCompleted+=(_,e)=>{
                     if(!popup.IsVisible)return;

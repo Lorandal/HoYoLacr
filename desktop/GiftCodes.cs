@@ -18,8 +18,8 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
         public string revision{get;}=Guid.NewGuid().ToString("N");
     }
 
-    private sealed record Snapshot(string Game,string Source,long Updated,Item[] Items,int Schema=0);
-    private sealed record Result(string Status,long Updated,long Attempt,Item[] Items);
+    private sealed record Snapshot(string Game,string Source,long Updated,Item[] Items,int Schema=0,Item[]? History=null);
+    private sealed record Result(string Status,long Attempt,string[] Fresh);
     private sealed class Slot
     {
         internal readonly SemaphoreSlim Gate=new(1,1);
@@ -32,7 +32,9 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
     private readonly GiftNetwork network=new(handler);
     private readonly TimeProvider time=clock??TimeProvider.System;
     private const int MaxBytes=256*1024;
+    private const int MaxHistory=24;
     private static readonly TimeSpan Retain=TimeSpan.FromDays(7);
+    private static readonly TimeSpan HistoryAge=TimeSpan.FromDays(60);
     private static readonly TimeSpan ChinaOffset=TimeSpan.FromHours(8);
 
     // Date-only references have an exclusive boundary for filtering, never a known clock time.
@@ -136,20 +138,20 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
         try
         {
             var rows=await (source switch {
-                "米游社前瞻"=>Live(game,network.Get,now,ct),
-                "米游社公告"=>Posts(game,Get,now,ct),
+                "米游社前瞻"=>Live(game,network.Get,now,ct,retainEnds:true),
+                "米游社公告"=>Posts(game,Get,now,ct,retainEnds:true),
                 "Gachage"=>CommunityCodes(game,Get,now,ct,retainEnds:true),
                 _=>Lists(game,Get,now,ct,retainEnds:true)
             }).ConfigureAwait(false);
-            return new(game,source,time.GetUtcNow().ToUnixTimeMilliseconds(),Items(rows,source),2);
+            return new(game,source,time.GetUtcNow().ToUnixTimeMilliseconds(),Items(rows,source),3);
         }
         catch(Exception ex)when(ex is HttpRequestException or InvalidDataException or IOException or JsonException
             or TimeoutException or OperationCanceledException or RegexMatchTimeoutException or ArgumentException or InvalidOperationException)
         {return null;}
     }
 
-    // Persist only normalised public text. An empty successful list replaces
-    // an old list too, so a withdrawn code does not reappear when offline.
+    // A successful response replaces the current list, even when empty. Only a real deadline
+    // that had already passed at replacement can enter local history.
     private void Restore(Slot slot,string game,long now)
     {
         if(root==null)return;
@@ -162,15 +164,17 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
             var records=JsonSerializer.Deserialize<Snapshot[]>(file,new JsonSerializerOptions{MaxDepth=5,AllowDuplicateProperties=false});
             if(records==null||records.Length>3)return;
             foreach(var entry in records)
-                if(entry!=null&&entry.Schema is 0 or 2&&entry.Game==game&&Sources(game).Contains(entry.Source)&&entry.Updated<=now&&
-                    entry.Updated>now-Retain.TotalMilliseconds&&entry.Items is {Length:<=128}&&
-                    entry.Items.All(item=>item!=null&&Accept(item,entry.Source)))
+                if(entry!=null&&entry.Schema is 0 or 2 or 3&&entry.Game==game&&Sources(game).Contains(entry.Source)&&
+                    entry.Updated>0&&entry.Updated<=now&&entry.Items is {Length:<=128}&&
+                    entry.Items.All(item=>item!=null&&Accept(item,entry.Source))&&
+                    (entry.History==null||entry.Schema==3&&entry.History.Length<=MaxHistory&&
+                        entry.History.All(item=>item!=null&&item.expires<=now&&Accept(item,entry.Source))))
                 {
                     // Legacy BetterGI only accepted yyyy-MM-dd. A newer exact midnight stays exact, even offline.
                     if(entry.Schema==0&&entry.Source=="BetterGI")
                         foreach(var (i,item) in entry.Items.Index())
                             if(item.uncertain&&ChinaMidnight(item.expires))entry.Items[i]=item with{dateOnly=true};
-                    slot.Last.TryAdd(entry.Source,entry with{Schema=2});
+                    slot.Last.TryAdd(entry.Source,entry with{Schema=3});
                 }
         }
         catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException){}
@@ -188,32 +192,87 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException){}
     }
 
-    private static int Precision(long? end,bool dayOnly,bool uncertain)=>end==null?3:dayOnly?2:uncertain?1:0;
+    // A later release may reuse an old code. A day-only listing must not extend a precise deadline on that same day.
+    private static int Priority(long? end,bool dayOnly,bool uncertain,long now,long? latestDay)
+    {
+        if(end==null)return 5;
+        if(end<=now)return dayOnly||latestDay-end>=86_400_000?4:2;
+        return dayOnly?3:uncertain?1:0;
+    }
+    private static bool RecentEnd(Item item,long now)=>item.expires is long end&&end<=now&&now-end<HistoryAge.TotalMilliseconds;
+    private static IEnumerable<Item> History(Snapshot snapshot,long now)=>
+        snapshot.Items.Concat(snapshot.History??[]).Where(x=>RecentEnd(x,now));
+
+    private static Snapshot Replace(Snapshot current,Snapshot? prior,long now)
+    {
+        if(prior==null)return current;
+        var dated=current.Items.Where(x=>x.expires!=null).Select(x=>x.code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var retained=History(prior,now).Where(x=>!dated.Contains(x.code)).OrderByDescending(x=>x.expires)
+            .DistinctBy(x=>x.code,StringComparer.OrdinalIgnoreCase).Take(MaxHistory).ToArray();
+        return retained.Length==0?current:current with{History=retained};
+    }
 
     // Duplicate rows can appear within one response too. Select the deadline before removing expired rows.
     private static List<GiftCode> DistinctCodes(IEnumerable<GiftCode> rows,DateTimeOffset now,bool retainEnds=false)
     {
+        long ms=now.ToUnixTimeMilliseconds();
         var selected=rows.GroupBy(g=>g.code,StringComparer.OrdinalIgnoreCase).Select(group=>{
-            var best=group.OrderBy(g=>Precision(g.expires?.ToUnixTimeMilliseconds(),g.dateOnly,g.uncertain))
-                .ThenBy(g=>g.expires<=now).ThenBy(g=>g.expires).First();
+            var day=group.Where(g=>g.dateOnly).Max(g=>g.expires?.ToUnixTimeMilliseconds());
+            var best=group.OrderBy(g=>Priority(g.expires?.ToUnixTimeMilliseconds(),g.dateOnly,g.uncertain,ms,day))
+                .ThenByDescending(g=>g.expires<=now?g.expires:null).ThenBy(g=>g.expires).First();
             return best.reward!=""?best:best with{reward=group.FirstOrDefault(g=>g.reward!="")?.reward??""};
         });
         // Keep explicit ends through the cross-source merge so an undated copy cannot revive a code.
         // Active rows always get first use of the bounded cache.
-        return retainEnds?selected.OrderBy(g=>g.expires<=now).ToList():
+        return retainEnds?selected.OrderBy(g=>g.expires<=now).ThenByDescending(g=>g.expires<=now?g.expires:null).ToList():
             selected.Where(g=>g.expires==null||g.expires>now).ToList();
     }
 
     internal static Item[] Merge(IEnumerable<Item> rows,long now)
     {
         // Keep a deadline with its own provenance and precision, including when the official row is undated.
-        return rows.GroupBy(x=>x.code,StringComparer.OrdinalIgnoreCase).Select(group=>{
-            var best=group.OrderBy(x=>Precision(x.expires,x.dateOnly,x.uncertain))
+        var distinct=rows.GroupBy(x=>x.code,StringComparer.OrdinalIgnoreCase).Select(group=>{
+            var day=group.Where(x=>x.dateOnly).Max(x=>x.expires);
+            var best=group.OrderBy(x=>Priority(x.expires,x.dateOnly,x.uncertain,now,day))
+                .ThenByDescending(x=>x.expires<=now?x.expires:null)
                 .ThenByDescending(x=>x.source is "米游社前瞻" or "米游社公告")
-                .ThenBy(x=>x.expires<=now).ThenBy(x=>x.expires).First();
+                .ThenBy(x=>x.expires).First();
             return best with{reward=best.reward!=""?best.reward:group.FirstOrDefault(x=>x.reward!="")?.reward??"",
                 uncertain=best.uncertain||best.expires==null||best.dateOnly};
-        }).Where(x=>x.expires==null||x.expires>now).OrderBy(x=>x.expires??long.MaxValue).ToArray();
+        }).ToArray();
+        return distinct.Where(x=>x.expires==null||x.expires>now).OrderBy(x=>x.expires??long.MaxValue)
+            .Concat(distinct.Where(x=>x.expires<=now).OrderByDescending(x=>x.expires).Take(MaxHistory)).ToArray();
+    }
+
+    // Re-evaluate both day boundaries and local retention even for a coalesced or cached request.
+    private static Reply Current(Slot slot,string game,int serial,Result result,long now,bool cached)
+    {
+        List<Item> items=[];
+        long updated=0;
+        foreach(string source in Sources(game))
+        {
+            var entry=slot.Last.GetValueOrDefault(source);
+            if(entry!=null&&entry.Updated<=now&&now-entry.Updated<Retain.TotalMilliseconds)
+            {
+                updated=Math.Max(updated,entry.Updated);
+                bool stale=!result.Fresh.Contains(source);
+                items.AddRange(entry.Items.Select(item=>stale?item with{uncertain=true}:item));
+                if(entry.History!=null)items.AddRange(entry.History.Where(x=>RecentEnd(x,now)));
+                continue;
+            }
+            if(entry!=null&&entry.Updated<=now)
+                items.AddRange(History(entry,now).Select(item=>item with{uncertain=true}));
+            if(source is "Gachage" or "米游社公告")
+            {
+                var bundled=source=="Gachage"?Bundled(game):Published(game);
+                // A known withdrawal or revised deadline must also override the built-in offline copy.
+                items.AddRange(Items(bundled,source)
+                    .Where(x=>entry==null||entry.Items.Any(y=>x.code.Equals(y.code,StringComparison.OrdinalIgnoreCase)&&x.expires==y.expires))
+                    .Where(x=>x.expires==null||x.expires>now||RecentEnd(x,now))
+                    .Select(item=>item with{uncertain=true}));
+            }
+        }
+        return new(game,serial,cached&&result.Status=="ok"?"cached":result.Status,updated,Merge(items,now));
     }
 
     internal async Task<Reply> Read(string game,int serial,bool refresh,CancellationToken ct)
@@ -227,7 +286,7 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
             var ms=now.ToUnixTimeMilliseconds();
             if(slot.Recent is {} recent&&ms>=recent.Attempt&&ms-recent.Attempt<
                 (refresh?3000:recent.Status=="ok"?300000:15000))
-                return new(game,serial,recent.Status=="ok"?"cached":recent.Status,recent.Updated,Merge(recent.Items,ms));
+                return Current(slot,game,serial,recent,ms,true);
             if(slot.Recent==null)Restore(slot,game,ms);
             var sources=Sources(game);
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -235,29 +294,12 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
             var replies=await Task.WhenAll(sources.Select(source=>Fetch(game,source,now,deadline.Token))).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             var ok=replies.OfType<Snapshot>().ToArray();
-            foreach(var update in ok)slot.Last[update.Source]=update;
-            if(ok.Length>0)Store(slot,game);
             ms=time.GetUtcNow().ToUnixTimeMilliseconds();
-            List<Item> items=[];
-            long updated=0;
-            foreach(string source in sources)
-            {
-                if(slot.Last.TryGetValue(source,out var entry)&&entry.Updated<=ms&&ms-entry.Updated<Retain.TotalMilliseconds)
-                {
-                    updated=Math.Max(updated,entry.Updated);
-                    bool stale=!ok.Contains(entry);
-                    items.AddRange(entry.Items.Select(item=>stale?item with{uncertain=true}:item));
-                }
-                else if(source is "Gachage" or "米游社公告")
-                {
-                    var bundled=source=="Gachage"?Bundled(game):Published(game);
-                    items.AddRange(Items(bundled,source).Select(item=>item with{uncertain=true}));
-                }
-            }
+            foreach(var update in ok)slot.Last[update.Source]=Replace(update,slot.Last.GetValueOrDefault(update.Source),ms);
+            if(ok.Length>0)Store(slot,game);
             string status=ok.Length==0?"offline":ok.Length==sources.Length?"ok":"partial";
-            var visible=Merge(items,ms);
-            slot.Recent=new(status,updated,ms,visible);
-            return new(game,serial,status,updated,visible);
+            slot.Recent=new(status,ms,ok.Select(x=>x.Source).ToArray());
+            return Current(slot,game,serial,slot.Recent,ms,false);
         }
         finally{slot.Gate.Release();}
     }

@@ -72,6 +72,7 @@
 .failed>.shotBroken{display:flex}
 .failed>img{display:none}
 .shotEmpty{height:100%;display:grid;justify-items:center;align-content:center;gap:8px;text-align:center}
+.shotEmpty>:is(p,h2),.shotImage .shotBroken{width:fit-content;max-width:min(34em,94%);text-align:start;overflow-wrap:anywhere;line-height:1.55}
 .shotEmpty p{color:var(--muted);font-size:15px}
 .shotEmpty .shotTool{margin-top:12px}
 .shotArt{display:grid;place-items:center;position:relative;isolation:isolate;margin-bottom:16px;color:#5c73cd;width:94px;height:74px}

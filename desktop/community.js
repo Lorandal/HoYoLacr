@@ -56,7 +56,7 @@
     const onlyDefault=!selected.some(freshRole)&&dailyCards(selected).some(r=>r.defaultWidget&&!r.fromCache);
     return onlyDefault?'登录完成，仅获取到默认角色小组件':'登录完成，部分角色未能更新';
   }
-  const upgradeHint='补充授权需用米游社 App 扫码，基础功能可继续使用。';
+  const upgradeHint='请用米游社 App 扫码授权，基础功能仍可使用。';
   const needsAuthorization=r=>r.selected&&widgetGame(r.g)&&r.noteAction==='authorize'&&
     ['none','expired','mismatch'].includes(account.dailyAuth);
   function dailyEntry(){
@@ -113,10 +113,10 @@
     send((connect?'connectForum':'forums')+mask);
   }
   const boardMessage={
-    login:'请使用同一米哈游账号连接米游社。',
-    identity:'还没确认通行证账号，请重新读取角色。',
-    mismatch:'社区账号与通行证不一致，请切换为同一账号。',
-    challenge:'请在米游社 App 登录当前账号，按提示验证后返回刷新。',
+    login:'请用同一米哈游账号登录米游社。',
+    identity:'未能核对通行证账号，请重新读取角色。',
+    mismatch:'账号不一致，请用当前通行证账号登录米游社。',
+    challenge:'请在米游社 App 用当前账号完成验证，再返回刷新。',
     limited:'操作太频繁，请稍后刷新。',
     unavailable:'版块查询暂不可用，请稍后刷新。',
     partial:'部分版块的今日进度未确认，请稍后刷新。',
@@ -161,7 +161,7 @@
     return retry+'<div class="loginMethods" role="group" aria-label="米哈游账号登录">'+
       button('login',icon('qr',18)+'扫码登录','primary',off())+
       button('loginSms',icon('phone',18)+'手机验证码登录','whiteBtn',off())+
-      '</div><p class="loginHint">扫码支持米游社小组件，短信登录以通行证网页授权为准。</p>';
+      '</div><p class="loginHint">扫码支持米游社小组件。短信登录以通行证网页授权为准。</p>';
   }
   function accountAccess(){
     if(ready())return row('manage','米哈游账号','已登录','user','',off());
@@ -174,7 +174,7 @@
     const status=ready()?[roles().length?'角色 '+signProgress()+'/'+roles().length:'',boards().length&&account.forum?.state==='ready'&&!boards().some(b=>b.status==='unknown'||b.status==='checking')?'社区 '+forumDone()+'/'+boards().length:''].filter(Boolean).join(' · '):'';
     const retry=canResume();
     const title=ready()?esc(alias()):guestHeading();
-    const text=ready()?'米哈游账号　·　'+roles().length+' 个角色':retry?'点击重新读取角色':'使用米游社 App 扫码';
+    const text=ready()?'米哈游账号　·　'+roles().length+' 个角色':retry?'重新读取角色':'使用米游社 App 扫码';
     const entry=account.smsAvailable&&!ready()?
       '<div class="guestMenu"><b>'+title+'</b>'+loginMethods()+'</div>':
       button(ready()?'manage':retry?'resumeRoles':'login',userFace()+'<span class="rText"><b>'+title+'</b><small>'+text+'</small></span>'+icon('right',18),'idBlock',off());
@@ -187,8 +187,8 @@
     switch(type){
       case 'account':return menu();
       case 'login':return scanCard();
-      case 'logout':return dim('退出米哈游账号','将清除此启动器中的登录状态和角色选择。抽卡记录和游戏登录不受影响。',pair(ready()?'manage':'cancelLogout','取消','signOut','退出登录',busy()),'user');
-      case 'manage':return title('米哈游账号')+'<div class="idBlock">'+userFace()+'<div><b>'+esc(alias())+'</b><small>仅用于米游社服务</small></div></div>'+
+      case 'logout':return dim('退出米哈游账号','将清除本机启动器的登录状态和角色选择，不影响抽卡记录和游戏登录。',pair(ready()?'manage':'cancelLogout','取消','signOut','退出登录',busy()),'user');
+      case 'manage':return title('米哈游账号')+'<div class="idBlock">'+userFace()+'<div><b>'+esc(alias())+'</b></div></div>'+
         group('角色与服务',row('roles','管理游戏角色',roles().length+' 个','game','用于今日动态和米游社签到。',off())+
           row('refreshRoles','重新读取角色',input==='roles'?'读取中':'','reload','',off())+dailyEntry())+
         group('隐私',toggle('mask','隐藏部分 UID',state.masked))+
@@ -218,7 +218,7 @@
     }[qrState];
     const retry=['failed','expired'].includes(qrState),reading=['reading','profile','web'].includes(qrState);
     return '<div class="modal qrModal passportCard">'+
-      '<div class="scanHead"><h2>登录米哈游账号</h2><p>使用米游社 App 扫一扫，在手机上确认登录</p></div>'+
+      '<div class="scanHead"><h2>登录米哈游账号</h2><p>使用米游社 App 扫码</p></div>'+
       '<div class="scanMount '+qrState+'" role="status" aria-live="polite">'+
       (status[1]?icon(status[1],38):'')+'<span>'+status[0]+'</span>'+
       (retry?button('qrRefresh','刷新二维码','scanLink'):'')+'</div>'+
@@ -506,15 +506,15 @@
       signAccess:'签到授权不可用，请在签到页更新授权',
       cancelled:authInput(last)||last==='connectDaily'||last==='renewAccount'?'已取消登录':'已取消操作',
       accountRenewed:'登录授权已更新',accountSmsCancelled:'已取消手机验证码登录',
-      accountSmsUnavailable:'无法打开官方通行证登录页，请稍后重试',
+      accountSmsUnavailable:'无法打开米哈游通行证登录页，请稍后重试',
       dailyConnected:'登录授权已更新',dailyCancelled:'已取消更新登录授权',
       dailySessionExpired:ready()?'便笺授权不可用，账号仍已登录':'便笺授权不可用，请重新登录',dailyLimited:'请求过于频繁，已停止本次登录',
-      dailyNoData:'登录完成，本次未获取到新便笺',dailySomeData:data.result==='dailySomeData'&&partialDailyNotice(),
-      dailyChallenge:'请先在米游社 App 完成验证，再回来刷新',
-      dailyMismatch:'账号不一致，请用当前账号重新扫码',dailyUnavailable:'暂时无法更新登录授权，请稍后重试',
+      dailyNoData:'已登录，未获取到新便笺',dailySomeData:data.result==='dailySomeData'&&partialDailyNotice(),
+      dailyChallenge:'请在米游社 App 完成验证，再返回刷新',
+      dailyMismatch:'账号不一致，请用当前账号重新扫码',dailyUnavailable:'无法更新登录授权，请稍后重试',
       empty:account.partial?'部分角色未能读取，请稍后重试':'没有找到已绑定的国服正式服角色',
       roleAccess:roleReadIssue||noRoleAccess,roleReadCancelled:readCancelled,
-      expired:account.expired?'上次登录已失效，请重新登录米哈游账号':'未能确认角色读取权限，请重新读取角色',
+      expired:account.expired?'上次登录已失效，请重新登录':'未能确认角色读取权限，请重新读取角色',
       selected:state.pane==='sign'?'':'已保存角色选择',selectedTemporary:'本次选择已生效，完整读取角色后再保存',
       unselected:last==='connectDaily'?'请先选择原神、星穹铁道或绝区零的角色':'请先选择要操作的角色',
       out:'已退出登录',outIncomplete:'已退出登录，部分本机登录信息未清除',guest:'请先登录米哈游账号'})[data.result];
@@ -566,11 +566,11 @@
       return '<div class="signPage">'+empty(mark,'尚未选择角色','请选择要显示在今日动态和签到中的角色。','roles','选择角色')+roleNotice()+'</div>';
     const retry=ready()||canResume();
     const label=!ready()||loading?guestHeading():account.partial?'部分角色未能读取':'未找到正式服角色';
-    const note=loading&&authInput(input)?'请在官方窗口完成登录。':!loading&&roleReadIssue?'可重新读取角色，或切换登录方式。':
-      ready()&&!account.partial?'请先在米游社绑定国服正式服角色，再回来刷新。':retry&&!loading?'请检查网络后重新读取。':'登录后可以查看角色动态和签到进度。';
+    const note=loading&&authInput(input)?'请在登录窗口完成验证。':!loading&&roleReadIssue?'请重试或切换登录方式。':
+      ready()&&!account.partial?'请在米游社绑定国服正式服角色，再返回刷新。':retry&&!loading?'请检查网络后重新读取。':'';
     if(account.smsAvailable&&(!loading||authInput(input))&&!ready())
       return '<div class="signPage"><section class="empty guestLogin"><span>'+icon(mark,42,1.5)+'</span><h2>'+label+'</h2>'+
-        '<p>'+note+'</p>'+loginMethods()+'</section></div>';
+        (note?'<p>'+note+'</p>':'')+loginMethods()+'</section></div>';
     return '<div class="signPage">'+empty(mark,label,note,loading?'busy':retry?'resumeRoles':'login',
       loading?'正在读取…':retry?'重新读取':'登录米哈游账号')+'</div>';
   }

@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <LacrChannel>Beta</LacrChannel>
-    <LacrNumber>0.5.0.51</LacrNumber>
+    <LacrNumber>0.5.0.52</LacrNumber>
     <LacrDate Condition="'$(LacrDate)'==''">$([System.DateTime]::UtcNow.AddHours(8).ToString('yyyyMMdd'))</LacrDate>
     <Version>$(LacrNumber)</Version>
     <FileVersion>$(LacrNumber)</FileVersion>

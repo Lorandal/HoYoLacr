@@ -18,11 +18,12 @@
 .giftCopy{background:#e9efff;color:#3456dc;width:78px;min-height:40px;border-radius:14px;font-weight:470;scroll-margin-top:76px;align-self:start}
 .giftCopy:hover{background:#dce5ff}
 .giftCopy.copied{color:#14644e;background:#def5eb}
-.giftMeta{grid-column:1/-1;display:flex;align-items:baseline;gap:2px 10px;flex-wrap:wrap;justify-content:space-between;color:#626d83;font-size:14px}
+.giftMeta{grid-column:1/-1;color:#626d83;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums}
+.giftLine.expired,.giftLine.expired :is(.giftCode,.giftMain p,.giftMeta){color:#717680}
+.giftLine.expired .giftCode{user-select:none;cursor:default}
+.giftCopy:disabled{color:#777d87;background:#f0f1f4;cursor:default}
 .giftMain .giftHelp{color:#ab412d;font-size:14px}
-.giftFoot{font-size:14px;color:#59657a;text-align:center}
-.giftFoot:empty{display:none}
-.giftEmpty{display:flex;align-items:center;flex-direction:column;gap:8px;padding:28px 16px;text-align:center}
+.giftEmpty{display:flex;align-items:center;flex-direction:column;gap:8px;padding:28px 16px;text-align:start}
 .giftEmpty p{color:#59657a}
 @media(prefers-reduced-motion:reduce){.giftRefresh.spin svg{animation:none}}
 @media(forced-colors:active){.giftDot{background:Highlight;border:1px solid CanvasText}.giftCopy{border:1px solid ButtonText}}

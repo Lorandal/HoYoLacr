@@ -172,31 +172,31 @@ function mathPanel(){
  const s=state,g=s.record,opt=overviewSetup[g],all=summaryFor(),{pools:[a,b],total}=all;
  const paragraph=(name,body)=>`<div class="explainer"><b>${name}</b><p>${body}</p></div>`;
  const formula=(label,r)=>paragraph(label,r.cycles.length?
-  r.sum+' 抽 ÷ '+r.cycles.length+' 次 = '+mean(r.avg)+' 抽。'+(r.tail?'末尾 '+r.tail+' 抽尚未完成，暂不计入平均。':''):'缺少完整周期，暂不计算平均值。');
+  r.sum+' 抽 ÷ '+r.cycles.length+' 次 = '+mean(r.avg)+' 抽。'+(r.tail?'最后 '+r.tail+' 抽尚未获得目标，不计入平均值。':''):'记录不足，无法计算平均值。');
  if(supplyOverview(g,all)){
    const marked=[a,b].map((p,i)=>p.total&&!p.unknownTarget?formula(i?opt.gear:opt.subject,p):'').join('');
    return title('统计说明')+`<p class="sectionNote">${drawName()} · UID ${currentUID()}　本地记录</p>`+
-    group('补给记录',paragraph('抽数和数量','当前 UID 共 '+comma(total)+' 抽。每条记录计一抽，× 后为本次获得的物品数量。缺少数量时显示 —。')+
-     paragraph('目标标记','已标记表示原记录注明是否获得目标。分类内有记录缺少标记时，只展示逐次结果，不推断稀有度或目标。'))+
+    group('补给记录',paragraph('抽数和数量','共 '+comma(total)+' 抽。每条记录计一抽，× 后的数字为获得的物品数量，缺失时显示 —。')+
+     paragraph('目标标记','标记来自原始记录。某类补给缺少标记时，仅列出逐抽结果，不推断稀有度或是否获得目标。'))+
     (marked?group('标记完整的补给',marked):'')
  }
  if(hygModern(g,all)){
    const pools=all.pools.slice(0,5).map((r,i)=>r.total?formula(esc(genres(g)[i]),r):'').join('');
    return title('统计说明')+`<p class="sectionNote">${drawName()} · UID ${currentUID()}　本地记录</p>`+
-    group('统计范围',paragraph('总抽数与间隔','当前 UID 合计 '+comma(total)+' 抽，每条记录计一次。旧版服饰和家具记录分别保留。最长间隔为相邻两次抽取之间完整未抽的自然日。')+
-     paragraph('奇造材料','云摇晴空和乌有雨产出小星线，露芽星产出小积木。图表显示每次获得的数量，材料数量不计入抽数。数量缺失时相关统计显示为 —。'))+
-    (pools?group('新物品平均抽数',paragraph('服饰与家具','每个卡池独立按物品名称去重。抽到重复物品时，抽数累计到下一件新物品。起点未知时，第一段不计入平均。')+pools):'')
+    group('统计范围',paragraph('总抽数与间隔','共 '+comma(total)+' 抽，每条记录计一抽。旧版服饰和家具分别统计。最长间隔为连续未抽取的完整天数。')+
+     paragraph('奇造材料','云摇晴空和乌有雨产出小星线，露芽星产出小积木。材料数量不计入抽数，数量缺失时显示 —。'))+
+    (pools?group('新物品平均抽数',paragraph('服饰与家具','各卡池按物品名称去重。重复物品的抽数计入下一件新品。起点未知时，第一段不计入平均值。')+pools):'')
  }
  const specials=usesUp(g)?
-  paragraph('小保底不歪与连续结果',opt.main+'共可判定 '+(a.wins+a.losses)+' 次，其中直接获得当期 UP '+a.wins+' 次。必得 UP 的那一次跳过，不打断连续结果。未知状态会截断连胜或连歪。')+
-  paragraph('首发与复刻','在已标记期次的'+opt.subject+'中，首发 '+a.debut+' 次，复刻 '+a.rerun+' 次。按两者的占比展示，包含必得 UP 的结果。'):
+  paragraph('小保底不歪与连续结果',opt.main+'中有 '+(a.wins+a.losses)+' 次小保底可判定，其中 '+a.wins+' 次获得当期 UP。大保底不计入连胜或连歪，也不中断连续记录。结果未知时中断。')+
+  paragraph('首发与复刻','在已标记期次的'+opt.subject+'中，首发 '+a.debut+' 次，复刻 '+a.rerun+' 次。包含必得 UP。'):
   g==='hyg'?paragraph('服饰和家具','按当前记录内的物品名称分别去重。重复获得计入抽数，下次获得新部件时一起计算。两类收集进度独立。'):
   g==='bh3'?paragraph('分开计算补给','角色按获得 S 级角色计算，装备按获得目标武器计算。不同补给规则独立，其他装备不计入目标武器次数。'):
   paragraph('不同的颂愿规则','常驻统计四星套装形录，活动统计五星装扮。两类道具的平均花费分开计算。');
  return title('统计说明')+
  `<p class="sectionNote">${drawName()} · UID ${currentUID()}　${window.lacrLedger?'本地记录':'示例数据'}</p>`+
- group('统计范围',paragraph('总抽数与间隔',(g==='beyond'?'常驻和活动颂愿合计 ':'当前 UID 所有已载入的卡池合计 ')+total+' 抽，包含垫抽。最长间隔是相邻两次抽取之间完整未抽的自然日。'+(window.lacrLedger?'已导入的时间段如有缺档，间隔可能偏长。':'缺档时不显示。'))+specials)+
+ group('统计范围',paragraph('总抽数与间隔',(g==='beyond'?'常驻和活动颂愿合计 ':'所有已载入的卡池共 ')+total+' 抽，包含垫抽。最长间隔为两次抽取之间连续未抽取的完整天数。'+(window.lacrLedger?'记录有缺失时，间隔可能偏长。':'缺档时不显示。'))+specials)+
  group('每次获得目标的平均抽数',formula(opt.subject,a)+formula(opt.gear,b))+
- group('数据说明',(g==='hyg'?'':paragraph('当期 UP 标记','仅当物品属于抽取时该卡池的 UP 名单时显示，包含必得结果。常驻、非 UP 或无法核对期次的记录不标记。'+(window.lacrLedger?'期次资料更新至 2026 年 12 月，按北京时间匹配。':'示例名单只用于预览。')))+paragraph('显示真实抽数','从上次获得目标后累计，含中途的非目标结果。缺少起点时排除第一段。'+(opt.rate?'费用用未四舍五入的平均值乘以 '+opt.rate+'，只表示资源等值，无法据此推算充值金额。':'同一抽取道具独立计数。'))+
- (window.lacrLedger?paragraph('数据范围',window.lacrLedger.scope()):paragraph('示例范围','预览数据按批次模拟，批次内的抽取发生在同一日。'+(isExtra(g)?'正式服数据来源和可交换格式还需核实，暂时只提供统计示例。':'正式接入后需要逐条记录、所属卡池和当期名单。不能确认的结果显示为 —。'))))
+ group('数据说明',(g==='hyg'?'':paragraph('当期 UP 标记','按抽取时的当期名单标记 UP，包含必得结果。无法确认期次时不标记。'+(window.lacrLedger?'期次资料更新至 2026 年 12 月，按北京时间匹配。':'示例名单只用于预览。')))+paragraph('显示真实抽数','从上次获得目标后累计，含中途的非目标结果。缺少起点时排除第一段。'+(opt.rate?'平均花费按未取整的平均抽数乘以 '+opt.rate+' 计算，不代表充值金额。':'同一抽取道具独立计数。'))+
+ (window.lacrLedger?paragraph('数据范围',window.lacrLedger.scope()):paragraph('示例范围','同批示例记录使用同一日期。'+(isExtra(g)?'仅供预览。':'无法确认的结果显示为 —。'))))
 }

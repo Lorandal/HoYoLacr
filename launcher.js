@@ -57,19 +57,19 @@ function dispatchAction(action,trusted,pointer,restore){
   case 'eventTab':s.eventTab=+v;refresh();break;
   case 'event':s.eventIndex=+v;show('event');break;
   case 'events':changePage('events',v);break;
-  case 'reloadDaily':s.fresh=true;refresh();notify('今日动态已刷新 · 示例数据');break;
+  case 'reloadDaily':s.fresh=true;refresh();notify('示例动态已刷新');break;
   case 'format':s.format=+v;refresh();break;
   case 'pathInfo':s.pathOpen=!s.pathOpen;refresh();break;
   case 'returnImport':show('import');break;
   case 'range':s.backupAll=!s.backupAll;s.format=0;refresh();break;
   case 'importSource':show('importPreview');break;
-  case 'exportDone':hide();notify('已完成导出预览，没有写入文件');break;
+  case 'exportDone':hide();notify('导出预览完成，未写入文件');break;
   case 'go':changePage('home',v,pointer);break;
   // The rail always opens the game's home. Only the title chooser changes a tool's scope.
   case 'pick':
     if(s.pane!=='home'||v!==g||s.wall)changePage('home',v,pointer);
     break;
-  case 'max':(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(()=>notify('可使用 F11 全屏预览'));break;
+  case 'max':(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(()=>notify('请按 F11 切换全屏'));break;
   case 'wall':s.wall=!s.wall;render();break;
   case 'news':if(s.tab!==Number(v))selectNewsTab(page.querySelector('.news'),Number(v),pointer);break;
   case 'pic':window.lacrMedia.step(Number(v),pointer);break;
@@ -94,10 +94,10 @@ function dispatchAction(action,trusted,pointer,restore){
   case 'remember':s.lastGame=!s.lastGame;refresh();break;
   case 'mask':s.masked=!s.masked;refresh();break;
   case 'setup':flip(s.setup,v);refresh();break;
-  case 'add':s.available=new Set(s.setup);s.fps.clear();s.mobile.clear();s.update.clear();s.running.clear();s.pending.clear();changePage('home',[...s.available][0]);notify('已添加 '+s.available.size+' 款正式服游戏 · 预览');break;
+  case 'add':s.available=new Set(s.setup);s.fps.clear();s.mobile.clear();s.update.clear();s.running.clear();s.pending.clear();changePage('home',[...s.available][0]);notify('已在预览中添加 '+s.available.size+' 款正式服游戏');break;
   case 'located':s.available.add(g);hide();render();notify('示例目录已关联');break;
   case 'associated':s.launcher=true;hide();render();notify('已模拟关联官方启动器');break;
-  case 'handoff':hide();notify('已模拟打开官方启动器 · '+games[g].short);break;
+  case 'handoff':hide();notify('已模拟打开《'+games[g].name+'》官方启动器');break;
   case 'play':launch();break;
   case 'plain':launch(true);break;
   case 'stopped':s.running.delete(g);hide();render();break;
@@ -112,7 +112,7 @@ function dispatchAction(action,trusted,pointer,restore){
   case 'pool':if(panel==='choosePool')hide();s.pool=+v;refresh();break;
   case 'history':s.history=v==='1';refresh();break;
   case 'uid':s.alt=v==='1';s.pool=0;hide();render();break;
-  case 'importDone':s.imported.add(s.record);s.alt=true;s.pool=0;hide();render();notify('导入预览完成 · 重复记录已跳过');break;
+  case 'importDone':s.imported.add(s.record);s.alt=true;s.pool=0;hide();render();notify('导入预览完成，未保存到本地');break;
   case 'sync':sync();break;
   case 'retry':s.syncFail=false;hide();sync();break;
   case 'sign':sign([v]);break;

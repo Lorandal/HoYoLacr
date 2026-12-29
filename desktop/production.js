@@ -33,7 +33,7 @@
   const previousTouch=new Set();
   const frameApps={hk4e:'Genshin FPS Unlocker 3.6.1',hyg:'PetitPlanet FPS Unlocker 1.2.1'};
   let consent=null, touchLicense='', failedLaunch=null,railRecovery='';
-  const railMessage=()=>railRecovery==='unknown'?'暂时无法确认星铁已退出，已暂停修改帧率。请退出游戏后重新识别。':
+  const railMessage=()=>railRecovery==='unknown'?'无法确认星铁是否已退出，已暂停调整帧率。请退出游戏后重新识别。':
     railRecovery==='failed'?'未能恢复星铁原帧率，已保留备份。请退出游戏后重新识别。':'';
   let bgi={enabled:false,path:'',delay:0,starts:0},bgiBusy='',bgiReady=false,bgiChecked=false,bgiRetry=false;
   const withBetterGi=g=>g==='hk4e'&&bgi.enabled;
@@ -41,12 +41,12 @@
     if(panel==='options'&&ready&&bgiReady&&!bgiBusy&&!bgiChecked&&!task)betterGiSend('discover');
     const locked=!!task||!!bgiBusy||!bgiReady;
     const status=entry('hk4e').status;
-    const detail=status==='checking'?'正在检查原神安装位置…':
-      !ready?(status==='update'?'请先更新原神正式服，再设置联启。':'请先定位原神正式服，再设置联启。')+
-        (bgi.enabled?'仍可关闭已保存的联启设置。':''):
-      bgi.enabled?'确认原神运行后，按设定延迟触发 BetterGI 的「启动」。':
-      !bgiReady||!bgiChecked?'正在检测本机安装…':bgi.path?'开启前需确认程序路径。':'未检测到安装，请手动选择 BetterGI.exe。';
-    const delay=bgi.enabled?'<label class="row" style="display:flex;align-items:center"><span class="rText">启动延迟<small>0–60 秒，设为 0 立即联启</small></span>'+
+    const detail=status==='checking'?'正在定位原神…':
+      !ready?(status==='update'?'请先更新原神正式服。':'请先定位原神正式服。')+
+        (bgi.enabled?'仍可关闭联启。':''):
+      bgi.enabled?'检测到原神运行后，自动触发 BetterGI 的「启动」。':
+      !bgiReady||!bgiChecked?'正在检测 BetterGI…':bgi.path?'':'未检测到安装，请选择 BetterGI.exe。';
+    const delay=bgi.enabled?'<label class="row" style="display:flex;align-items:center"><span class="rText">启动延迟<small>0–60 秒，0 表示立即启动</small></span>'+
       '<input data-do="betterGiDelay" type="number" min="0" max="60" step="1" value="'+bgi.delay+'" aria-label="BetterGI 启动延迟（秒）" '+
       'style="font:inherit;width:4.8em;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--light);color:inherit" '+(locked?'disabled':'')+'> 秒</label>':'';
     return group('联动启动',toggle('betterGi','联启 BetterGI',bgi.enabled,detail,locked||!bgi.enabled&&(!ready||!bgi.path))+
@@ -55,9 +55,9 @@
       '</div></div>'+delay);
   }
   function betterGiConsent(){
-    return dim('联启 BetterGI','原神正式服启动后，将打开下方程序，并自动触发 BetterGI 的「启动」。'+
+    return dim('联启 BetterGI','原神正式服启动后，启动器会打开下方程序，并自动触发 BetterGI 的「启动」。'+
       '<span class="file nativePath betterGiPath" style="max-height:18vh;overflow:auto;user-select:text">'+esc(bgi.path)+'</span><br>'+
-      '请确认程序来源可信。Windows 可能请求管理员权限。使用第三方工具有账号风险。退出游戏后不会关闭 BetterGI。',
+      '请确认程序来源可信。Windows 可能请求管理员权限。使用第三方工具有账号风险。退出游戏后，BetterGI 不会自动关闭。',
       pair('options','取消','betterGiConfirm','确认开启',bgiBusy),'info');
   }
   function betterGiSend(action){
@@ -71,7 +71,7 @@
     if(field.dataset?.do!=='betterGiDelay'||(!e.isTrusted&&!window.lacrDesktop.inspect)||
        panel!=='options'||state.g!=='hk4e'||!bgi.enabled||bgiBusy)return;
     const n=field.valueAsNumber;
-    if(!Number.isInteger(n)||n<0||n>60){field.value=bgi.delay;notify('请输入 0 到 60 的整数秒数');return}
+    if(!Number.isInteger(n)||n<0||n>60){field.value=bgi.delay;notify('请输入 0 到 60 之间的整数');return}
     if(n!==bgi.delay)betterGiSend('delay:'+n);
   });
   function betterGiReceive(data){
@@ -113,9 +113,9 @@
       missing:'未找到 BetterGI，请在原神启动设置中选择程序',invalid:'无法核验此文件，请选择本机的 BetterGI.exe',
       changed:'BetterGI 路径或文件已变化，请重新检测并确认',saveFailed:'无法保存 BetterGI 设置，请检查本地目录权限',
       denied:'请在原神启动设置中确认 BetterGI 路径',cancelled:'已取消 BetterGI 的系统授权',
-      elevationRequired:'BetterGI 需要系统权限确认',failed:'BetterGI 启动请求失败，原神不受影响',
+      elevationRequired:'BetterGI 需要管理员权限',failed:'BetterGI 启动请求失败，原神不受影响',
       started:'已向 BetterGI 发送启动请求',busy:'正在处理 BetterGI 请求，请稍后再试',
-      gameEnded:'未检测到原神正式服运行，已跳过 BetterGI'
+      gameEnded:'未检测到原神运行，已跳过 BetterGI 联启'
     }[data.result];
     if(message)notify(message);
   }
@@ -143,22 +143,22 @@
     const busy=s.running.has(g)||s.pending.has(g);
     const canFps=supported(g,'fps');
     const displayFps=entry(g).configuredFps;
-    const fpsInfo=s.pending.has(g)?'正在启动，启动结束后可调整。':frameApps[g]?'由启动器管理内置帧率组件。':
-      s.running.has(g)?(Number.isInteger(displayFps)?'游戏配置为 '+displayFps+' 帧，实时帧率请看游戏监测。':'未能核对游戏帧率配置。'):
-      '需自定义画质，退出后恢复原帧率。';
+    const fpsInfo=s.pending.has(g)?'启动完成后可调整。':frameApps[g]?'':
+      s.running.has(g)?(Number.isInteger(displayFps)?'帧率设置为 '+displayFps+' 帧，实际帧率可能不同。':'无法读取游戏帧率设置。'):
+      '需将画质设为「自定义」。退出游戏后恢复原帧率。';
     return (a.fps?toggle('fps','目标 120 帧',canFps&&s.fps.has(g),fpsInfo,off||!canFps||s.pending.has(g)):'')+
       touchOption(g,off||!supported(g,'touch')||!s.touch.has(g)&&busy)+
-      (a.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'首次启动需编译着色器。',off||s.pending.has(g)||!supported(g,'dx12'))+
+      (a.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'',off||s.pending.has(g)||!supported(g,'dx12'))+
       row('dxHelp','DX12 效果说明','','info'):'');
   }
   function warning(){
     if(!consent||consent.g!==state.g)return null;
     const {g}=consent;
-    const detail=frameApps[g]?'启动器将调用内置的 '+frameApps[g]+'，仅用于已核验的正式服，目标帧率为 120。组件会独立运行，可能请求管理员权限。'+
-      (g==='hk4e'&&state.touch.has(g)?'移动端 UI 由同一组件请求。':''):
-      '启动前将自定义图像设置改为 120 帧。退出游戏后恢复原值。如果提前关闭启动器，下次打开时恢复。';
-    return dim('启用 120 帧',detail+'<br><br>第三方功能可能影响游戏兼容性或带来账号风险。'+
-      '此设置仅用于'+games[g].name+'。',pair('options','取消','accept','确认开启'),'speed');
+    const detail=frameApps[g]?'启动器将调用内置组件 '+frameApps[g]+'，仅用于已核验的正式服。组件会独立运行，可能请求管理员权限。'+
+      (g==='hk4e'&&state.touch.has(g)?'移动端按钮也由该组件提供。':''):
+      '启动前将自定义画质中的帧率设为 120，退出游戏后恢复原值。若提前关闭启动器，下次打开时恢复。';
+    return dim('启用 120 帧',detail+'<br><br>此设置仅对'+games[g].name+'生效。'+
+      '第三方功能可能影响游戏兼容性或带来账号风险。',pair('options','取消','accept','确认开启'),'speed');
   }
   function switchOption(k){
     const g=state.g;
@@ -233,15 +233,15 @@
       '<div class="panelFoot">'+refreshControl('重新识别','primary full')+'</div>';
     const rows=order.map(key=>{
       const info=entry(key), status=statusText(info,key);
-      const details=active(info)?'正式服　'+info.version:'正式服';
-      return button('go:'+key,gameImg(key)+`<span class="rText">${games[key].name}<small>${details}</small></span>`+
+      const details=active(info)?`<small>${info.version}</small>`:'';
+      return button('go:'+key,gameImg(key)+`<span class="rText">${games[key].name}${details}</span>`+
         `<span class="rVal gameState ${info.status}">${status}${icon('right',17)}</span>`,
         'row',rechecking()?'disabled':'');
     }).join('');
     return title('全部游戏')+
-      `<p class="sectionNote">${rechecking()?'正在核对米哈游启动器的正式服记录…':'仅显示国服正式服　·　已识别 '+installed+' 款'}</p>`+
+      `<p class="sectionNote">${rechecking()?'正在识别国服正式服游戏…':'仅支持国服正式服　·　已识别 '+installed+' 款'}</p>`+
       '<div class="card libraryList">'+rows+'</div>'+
-      '<p class="sectionNote">点击未识别的游戏，可手动选择任意本机磁盘上的正式服目录。</p>'+
+      (installed<order.length&&!rechecking()?'<p class="sectionNote">选择未识别的游戏可手动定位安装目录。</p>':'')+
       footer;
   }
 
@@ -250,16 +250,16 @@
   function gameOptions(){
     const s=state, g=s.g, G=games[g], item=entry(), ok=item.status==='ready';
     const summary=statusText(item,g)+(item.version?'　'+item.version:'');
-    const note=ok?(item.online?'':'当前使用上次核验的版本信息。'):item.status==='checking'?'正在检查安装位置。':
-      item.status==='update'?'请先在米哈游启动器中更新至 '+item.latest+'。':
-      item.status==='missing'?'未找到正式服安装记录。':'无法核验此目录，请重新选择正式服目录或在官方启动器中修复。';
+    const note=ok?(item.online?'':'版本信息来自上次核验。'):item.status==='checking'?'':
+      item.status==='update'?'请在米哈游启动器中更新至 '+item.latest+'。':
+      item.status==='missing'?'':'无法核验游戏目录。请重新选择正式服目录，或在米哈游启动器中修复游戏。';
     const locked=!!task||s.running.has(g)||s.pending.has(g);
     const choose=button('chooseFolder:'+g,ok?'更改位置':'选择目录','textBtn',locked?'disabled':'');
     const reset=item.pinned?button('resetFolder:'+g,'恢复自动识别','textBtn',locked?'disabled':''):'';
     const location=ok?
       button('pathInfo',icon('folder',21)+'<span class="rText">游戏位置</span><span class="rVal">已关联'+icon(s.pathOpen?'up':'down',16)+'</span>','row',`aria-expanded="${!!s.pathOpen}"`)+
       (s.pathOpen?`<div class="pathDetail"><div>${esc(item.path)}</div><div><span>${item.pinned?'手动定位':'自动识别'}</span>${choose}${reset}</div></div>`:'')
-      :row('chooseFolder:'+g,'游戏位置','选择目录','folder','选择包含 '+Gexe(g)+' 的正式服目录。',locked?'disabled':'')+
+      :row('chooseFolder:'+g,'游戏位置','选择目录','folder','目录须包含 '+Gexe(g)+'。',locked?'disabled':'')+
         (item.pinned?row('resetFolder:'+g,'恢复自动识别','','reload',null,locked?'disabled':''):'');
     const enhancements=optionRows(g,ok);
     const recovery=g==='hkrpg'&&railRecovery?'<div class="railRecovery" role="status"><span>'+railMessage()+'</span>'+
@@ -267,9 +267,9 @@
     return title('启动设置')+`<div class="introRow">${gameImg(g)}<div><b>${G.name}</b><small>正式服　${summary}</small></div></div>`+
       recovery+(enhancements?group('启动增强',enhancements):'')+
       (g==='hk4e'?betterGiOptions(ok):'')+
-      (previousTouch.has(g)&&!s.touch.has(g)?'<p class="sectionNote nativeNote">旧版触屏参数已停用。使用新组件需重新确认风险并开启移动端按钮。</p>':'')+
+      (previousTouch.has(g)&&!s.touch.has(g)?'<p class="sectionNote nativeNote">旧版触屏参数已停用。使用新组件前，请重新确认风险并开启「移动端按钮」。</p>':'')+
       group('游戏管理',location+
-        row('official','官方启动器',officialReady()?'已关联':'未关联','out','更新、预下载和修复在米哈游启动器中完成。')+
+        row('official','官方启动器',officialReady()?'已关联':'未关联','out','用于更新、预下载和修复游戏。')+
         (recovery?'':row('rescan','重新识别',rechecking()?'正在识别':'','reload',null,task?'disabled':'')))+
       (window.lacrPublic?.wallOptions(g)||'')+
       (note?`<p class="sectionNote nativeNote">${note}</p>`:'')+
@@ -281,7 +281,7 @@
   function preferences(){
     const s=state;
     return title('设置')+group('常规',toggle('remember','记住上次选择的游戏',s.lastGame)+toggle('toggleNews','显示游戏资讯',s.newsOn)+toggle('mask','隐藏部分 UID',s.masked))+
-      group('游戏',row('library','全部游戏',rechecking()?'识别中':s.available.size+' 款已识别','grid')+
+      group('游戏',row('library','全部游戏',rechecking()?'识别中':'已识别 '+s.available.size+' 款','grid')+
         row('options','启动设置',games[s.g].short,'tune')+touchPermission(!initialized||!!task)+row('launcherPath','米哈游启动器',officialReady()?'已关联':'未关联','out'))+
       group('账号与服务',window.mys?.accountAccess?.()??row('login','米哈游账号','未登录','user'))+
       group('关于',row('demo','HOYO LACR+','','info',version));
@@ -292,32 +292,32 @@
     if(extra!=null)return extra;
     const g=state.g, item=entry(g), name=games[g].name;
     const notLinked=()=>dim('未识别到米哈游启动器',
-      '请在官网下载安装或修复米哈游启动器，再回到这里点「重新识别」。已核验的正式服游戏仍可直接启动。'+
+      '请安装或修复米哈游启动器后重新识别。已核验的正式服游戏仍可直接启动。'+
       '<a class="historyPaste" href="https://launcher.mihoyo.com/" target="_blank" rel="noopener noreferrer">打开米哈游启动器官网 '+icon('out',15)+'</a>',
       pair('dismiss','取消','rescan',rechecking()?'识别中':'重新识别',!!task),'folder');
     switch(type){
       case 'warning':return warning();
       case 'launchFailure':return failedLaunch&&dim(games[failedLaunch.key].name+'启动失败',
-        esc(failedLaunch.message)+'<br><br>本次普通启动会跳过全部增强和联动，已保存的设置不变。',
+        esc(failedLaunch.message)+'<br><br>本次普通启动将跳过所有增强和联启，保留原设置。',
         pair('dismiss','取消','plainGame:'+failedLaunch.key,'本次普通启动',!!task),'info');
       case 'betterGiConsent':return betterGiConsent();
-      case 'dxHelp':return dim('DX12 效果说明','在支持的显卡和驱动上使用 DX12 后，可在游戏画质设置中选择光线追踪、超分辨率或帧生成。<br><br>首次启动或更新后可能需要编译着色器。遇到闪退或显示异常时，关闭此开关，按兼容模式重新启动。',button('options','返回启动设置','primary full'),'info');
+      case 'dxHelp':return dim('DX12 效果说明','开启 DX12 后，可在游戏画质设置中选择显卡和驱动支持的功能，如光线追踪、超分辨率或帧生成。<br><br>首次启动或更新后可能需要编译着色器。若游戏闪退或显示异常，请关闭 DX12 后重启游戏。',button('options','返回启动设置','primary full'),'info');
       case 'library':case 'first':return gameLibrary();
       case 'options':return gameOptions();
       case 'prefs':return preferences();
       case 'locate':case 'unverified':return dim(item.status==='rejected'?'暂时无法启动':'定位'+name,
-        (item.status==='rejected'?'无法核验'+name+'的正式服安装。':'没有找到'+name+'的正式服安装记录。')+
-        '选择含 '+Gexe(g)+' 的本机游戏文件夹，可位于其他盘。'+
+        (item.status==='rejected'?'无法核验'+name+'的正式服安装目录。':'未找到正式服安装记录。')+
+        '请在本机任一磁盘上选择包含 '+Gexe(g)+' 的游戏目录。'+
         button('official','前往米哈游启动器安装或修复','historyPaste'),
         pair('dismiss','取消','chooseFolder:'+g,'选择目录',!!task),'folder');
       case 'official':case 'launcherPath':return officialReady()?dim('米哈游启动器',
         `已核验数字签名　·　${esc(official.version||'')}<span class="file nativePath">${esc(official.path)}</span>`,
         pair('dismiss','关闭','handoff','打开',!!task),'out'):notLinked();
-      case 'running':return dim(name+'正在运行','已阻止重复启动。退出游戏后，启动按钮会自动恢复。',button('dismiss','知道了','primary full'),'game');
+      case 'running':return dim(name+'正在运行','退出游戏后可再次启动。',button('dismiss','知道了','primary full'),'game');
       case 'licenses':return title('开源许可','demo')+'<div class="card"><pre class="licenseText">'+esc((meta?.dataset.licenses||'')+miuixLicense+'\n'+touchLicense)+'</pre></div>';
       case 'demo':return dim('<span class="buildTitle">HOYO LACR+ '+version+'</span>',
-        '<span class="buildText">内部构建版本'+(stamp?'<br>'+stamp:'')+'</span><br><br>'+
-        '仅支持国服正式服。<br>长按游戏图标可拖动排序，按 F5 重新识别。',pair('licenses','开源许可','dismiss','知道了'),'info');
+        (stamp?'<span class="buildText">'+stamp+'</span><br><br>':'')+
+        '仅支持国服正式服。<br>长按游戏图标可拖动排序，按 F5 可重新识别游戏。',pair('licenses','开源许可','dismiss','知道了'),'info');
       default:return null;
     }
   }
@@ -450,9 +450,9 @@
     if(data?.type==='betterGi'){betterGiReceive(data);return}
     if(data?.type==='planetCompanion'){
       const message={
-        unavailable:'星布谷地的组合启动组件不可用，请检查启动设置',
-        cancelled:'已取消星布谷地的组合启动请求',
-        failed:'星布谷地的组合启动请求失败，可分别尝试两项设置'
+        unavailable:'星布谷地的帧率组件暂不可用，请检查启动设置',
+        cancelled:'已取消启动星布谷地的帧率组件',
+        failed:'星布谷地的帧率组件启动失败，请尝试单独开启 120 帧'
       }[data.result];
       if(message)notify(message);
       return;
@@ -531,13 +531,13 @@
       folderReset:'已恢复使用米哈游启动器的安装记录',
       folderBusy:'请先退出'+product+'，再更改位置',
       folderRejected:'目录未通过正式服校验，请选择包含 '+Gexe(data.key)+' 的游戏目录',
-      folderSaveFailed:'目录未保存，请检查本地配置目录权限',
+      folderSaveFailed:'未能保存游戏位置，请检查配置目录的写入权限',
       rescan:officialPanel()?(officialReady()?'已识别米哈游启动器':'仍未识别到米哈游启动器'):'已识别 '+state.available.size+' 款正式服游戏',
       started:'已请求启动'+product, openedOfficial:'已请求打开米哈游启动器',
       focusUnavailable:state.running.has(data.key)?product+'正在运行，请从任务栏切回游戏':'未能切回'+product+'，请确认游戏是否仍在运行',
-      touchEnabled:'已允许触屏组件注入 DLL。请在各游戏的启动设置中单独开启移动端按钮',
-      touchDisabled:'已清除全部触屏选择，运行中的游戏重启后生效。帧率与联启设置不变',
-      touchLocked:'移动端按钮未获允许，请检查程序设置和游戏启动设置',
+      touchEnabled:'已允许触屏组件注入 DLL。请在各游戏的启动设置中单独开启「移动端按钮」',
+      touchDisabled:'已清除各游戏的触屏设置。运行中的游戏重启后生效，帧率和联启设置不变',
+      touchLocked:'无法开启移动端按钮，请检查触屏授权和游戏启动设置',
       touchSaveFailed:'未能保存设置，请检查本地文件权限后重试',
       touchStarting:'正在通过触屏组件启动'+product,
       touchFailed:'触屏组件校验或启动失败。可在启动设置中选择「'+plainLabel(data.key)+'」',
@@ -545,22 +545,22 @@
       alreadyStarting:product+'正在启动，请勿重复操作',
       toolStarting:'正在通过 120 帧组件启动'+product,
       toolConflict:'请先退出已运行的游戏或帧率工具，再重新启动',
-      toolUnexpected:'帧率组件目录含未知文件，已停止启动。可选择「'+plainLabel(data.key)+'」',
-      toolIntegrity:'帧率组件与当前版本不符，已停止启动。可选择「'+plainLabel(data.key)+'」',
+      toolUnexpected:'帧率组件目录含未知文件，本次启动已中止。可选择「'+plainLabel(data.key)+'」',
+      toolIntegrity:'帧率组件与当前版本不符，本次启动已中止。可选择「'+plainLabel(data.key)+'」',
       toolChanged:'帧率组件已变化，请检查组件文件后重试',
       toolAccess:'无法访问帧率组件目录，请检查文件权限',
       toolFailed:'无法启动帧率组件。可在启动设置中选择「'+plainLabel(data.key)+'」',
-      toolRuntime:'帧率组件需要 .NET 10 桌面运行时，请使用安装包补齐',
-      toolMissing:'当前缺少帧率组件',
-      toolTimeout:'未检测到'+product+'正式服进程，请检查组件或系统授权提示',
+      toolRuntime:'帧率组件缺少运行环境，请安装 .NET 10 或 .NET 8 桌面运行时',
+      toolMissing:'缺少帧率组件，请检查启动器安装是否完整',
+      toolTimeout:'未检测到'+product+'启动，请检查组件和系统授权提示',
       alreadyRunning:product+'正在运行，请勿重复启动',
       changed:request.startsWith('focus:')?'无法核实游戏窗口，请重新识别游戏位置':'安装信息已变化，未启动。请核对游戏位置后重试',
       officialChanged:'官方启动器信息已变化，请重新识别',
       update:product+'需要更新，请打开米哈游启动器',
       notReady:'尚未核验正式服安装，请重新识别',
       scanFailed:'识别失败，请检查官方安装记录后重试',
-      graphicsPreset:'星铁当前使用画质预设，请先切换为自定义并保存',
-      graphicsMissing:'无法读取星铁画质配置，请在游戏中保存自定义图像设置后重试',
+      graphicsPreset:'请先将星铁画质设为「自定义」并保存',
+      graphicsMissing:'无法读取星铁画质设置，请在游戏中保存自定义画质后重试',
       railStateUnknown:'无法确认星铁已退出，本次未启动。请退出游戏后重新识别',
       graphicsChanged:railRecovery==='failed'?'未能恢复星铁原帧率，本次未启动。请退出游戏后重新识别':'未能核实星铁的帧率设置，本次未启动。请先退出游戏再试',
       cancelled:'已取消启动', startFailed:'启动失败，请在米哈游启动器中检查游戏或安装位置'

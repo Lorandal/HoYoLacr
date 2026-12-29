@@ -10,7 +10,7 @@ namespace Lacr;
 internal sealed partial class GiftCodes
 {
     internal static async Task<List<GiftCode>> Live(string game,Func<string,string?,CancellationToken,Task<string>> get,
-        DateTimeOffset now,CancellationToken ct)
+        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)
     {
         ct.ThrowIfCancellationRequested();
         var (board,author)=game switch
@@ -73,7 +73,7 @@ internal sealed partial class GiftCodes
         var live=index.At("live");
         if(start>now||live.Num("remain")>0)return [];
         var end=Preview.Deadline(index.At("template"),start);
-        if(end.End<=now||end.From>now)return [];
+        if(end.From>now||end.End<=now&&(!retainEnds||end.End<=now-HistoryAge))return [];
         string version=live.Str("code_ver");
         if(!Regex.IsMatch(version,@"\A[a-zA-Z0-9._-]{1,80}\z"))throw new InvalidDataException();
         var data=await Read($"https://api-takumi-static.mihoyo.com/event/miyolive/refreshCode?version={version}&time={now.ToUnixTimeSeconds()}",
@@ -88,13 +88,14 @@ internal sealed partial class GiftCodes
             if(!Preview.Source(row,game,current)||row.At("code").ValueKind!=JsonValueKind.String)throw new InvalidDataException();
             var code=row.Str("code").Trim();
             if(code=="")continue;
-            if(!Regex.IsMatch(code,@"\A[\p{L}\p{N}_-]{3,64}\z"))throw new InvalidDataException();
+            if(!Feeds.IsCode(code))throw new InvalidDataException();
             if(row.At("to_get_time").ValueKind!=JsonValueKind.Undefined)
             {
                 // to_get_time is the release time, never a redemption deadline.
                 if(!long.TryParse(row.Str("to_get_time"),NumberStyles.None,CultureInfo.InvariantCulture,out long release))
                     throw new InvalidDataException();
                 if(release>0&&release<start.ToUnixTimeSeconds())throw new InvalidDataException("兑换码早于当前场次。");
+                if(release>=end.End?.ToUnixTimeSeconds())throw new InvalidDataException("兑换码发放时间晚于截止时间。");
                 if(release>now.ToUnixTimeSeconds())continue;
             }
             if(seen.Add(code))result.Add(new(code,"米游社前瞻",end.End,Preview.Plain(row.Str("title")),end.DayOnly,dateOnly:end.DayOnly));

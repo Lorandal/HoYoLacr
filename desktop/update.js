@@ -40,18 +40,32 @@
       (retry?button('appUpdate:resources',status?'重试':'准备资源','textBtn',
         'aria-label="'+(status?'重新准备':'准备')+'离线资源"'+(pending==='install'?' disabled':'')):'')+'</div>';
   }
+  const seenKey='lacr.update.seen.v1';
+  let seen='';
+  try{seen=localStorage.getItem(seenKey)||''}catch{}
   function badge(){
+    const label=info.stage==='ready'?'可安装':info.stage==='available'?'有新版本':'';
+    const account=document.querySelector('.pick.account'),face=account?.querySelector('.accountFace');
+    const unread=label&&info.version&&seen!==info.version;
+    if(face){
+      const dot=face.querySelector('.appUpdateDot');
+      if(unread){
+        if(!dot)face.insertAdjacentHTML('beforeend','<span class="appUpdateDot" aria-hidden="true"></span>');
+        account.setAttribute('aria-description',info.stage==='ready'?'启动器更新已下载，可在设置中安装':'启动器有新版本，可在设置中查看');
+      }else{
+        dot?.remove();
+        account.removeAttribute('aria-description');
+      }
+    }
     const slot=layer.querySelector('[data-do=prefs] .rVal');
     if(!slot)return;
-    const label=info.stage==='ready'?'可安装':info.stage==='available'?'有新版本':'';
     let mark=slot.querySelector('.appUpdateNotice');
     if(!label){mark?.remove();return}
     if(!mark){mark=document.createElement('span');mark.className='appUpdateNotice';slot.prepend(mark)}
     mark.textContent=label;
   }
   function paint(progressOnly=false){
-    if(panel==='account'){badge();return}
-    if(panel!=='prefs')return;
+    if(panel!=='prefs'){if(!progressOnly)badge();return}
     const card=layer.querySelector('.appUpdate .card');
     if(!card)return;
     if(!progressOnly){
@@ -71,6 +85,11 @@
         (target||(keyboard?card.querySelector('.updateHeader [role=status]'):null))?.focus({preventScroll:true});
       }
     }
+    if(!document.hidden&&info.version&&seen!==info.version&&['available','ready'].includes(info.stage)){
+      seen=info.version;
+      try{localStorage.setItem(seenKey,seen)}catch{}
+    }
+    badge();
     const track=card.querySelector('progress');
     if(track){track.value=info.progress;track.nextElementSibling.textContent=info.progress+'%'}
   }
@@ -101,7 +120,7 @@
     catch{
       if(command==='resources')resourcePending=false;
       else pending='';
-      paint();notify('暂时无法执行此操作，请重试');
+      paint();notify('操作失败，请重试');
     }
   }
   function mount(type,el,before){
@@ -142,5 +161,8 @@
     info=d;
     paint(onlyProgress);
   });
-  window.lacrUpdate=Object.freeze({mount});
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden&&panel==='prefs')paint(true);
+  });
+  window.lacrUpdate=Object.freeze({mount,badge});
 })();

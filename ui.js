@@ -60,6 +60,7 @@ function navRestore(offsets){
 function renderNavigation(root,html){
  const action=root.contains(document.activeElement)&&document.activeElement.dataset.do;
  root.innerHTML=html;
+ if(root===rail)window.lacrUpdate?.badge?.();
  if(action)root.querySelector('[data-do="'+CSS.escape(action)+'"]:enabled')?.focus({preventScroll:true});
 }
 function header(){
@@ -111,7 +112,7 @@ function render(from){
 function navExporting(){
  if(window.lacrLedger?.saving){notify('正在保存抽卡记录，请稍候');return true}
  if(state.pane!=='screenshots'||!window.lacrShots?.exporting)return false;
- notify('截图正在导出，请完成后再切换页面');
+ notify('截图导出后即可切换页面');
  return true;
 }
 function changePage(p,g,pointer=false,restore=null){

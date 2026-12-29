@@ -4,32 +4,36 @@
  let game='',serial=0,pending=0,feed=null,requestTimer,expiryTimer,feedback=null;
  const desktop=()=>window.lacrDesktop&&window.chrome?.webview;
  const opened=()=>panel==='gifts'&&game!=='';
- const live=row=>row.expires===null||row.expires>Date.now();
- const visible=()=>feed?.items.filter(live)||[];
+ const displayCode=code=>code.replace(/[a-z]/g,c=>c.toUpperCase());
+ const live=(row,now=Date.now())=>row.expires===null||row.expires>now;
+ function visible(now){
+   const rows=feed?.items||[];
+   return rows.filter(r=>live(r,now)).concat(rows.filter(r=>!live(r,now)).sort((a,b)=>b.expires-a.expires));
+ }
  const pad=n=>String(n).padStart(2,'0');
- function china(ms,dateOnly=false,seconds=false){
+ function china(ms,full=false){
    const d=new Date(ms+8*3600000);
    const year=d.getUTCFullYear(),now=new Date(Date.now()+8*3600000);
-   return (year===now.getUTCFullYear()?'':year+'/')+pad(d.getUTCMonth()+1)+'/'+pad(d.getUTCDate())+
-     (dateOnly?'':' '+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+
-       (seconds&&d.getUTCSeconds()?':'+pad(d.getUTCSeconds()):''));
+   const date=(full||year!==now.getUTCFullYear()?year+'/':'')+pad(d.getUTCMonth()+1)+'/'+pad(d.getUTCDate());
+   const time=pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+(full?':'+pad(d.getUTCSeconds()):'');
+   return (!full&&d.toISOString().slice(0,10)===now.toISOString().slice(0,10)?'':date+' ')+time;
  }
  function deadline(row){
    if(row.expires===null)return '-';
    // A day-only end is exclusive at the next midnight in China. Older
    // BetterGI replies did not include an explicit precision flag.
    const dateOnly=row.dateOnly??(row.uncertain&&row.source==='BetterGI'&&(row.expires+8*3600000)%86400000===0);
-   return china(row.expires-(dateOnly?1:0),dateOnly,true)+' 截止'+(row.uncertain?'（待核实）':'');
+   return china(row.expires-(dateOnly?1:0),true)+' 到期';
  }
  function status(){
-   if(pending)return feed?.items.length?'正在刷新，显示上次结果':'正在获取兑换码';
+   if(pending)return feed?.items.length?'正在刷新':'正在获取兑换码';
    if(!feed)return '桌面版提供兑换码';
    const time=feed.updated?china(feed.updated):'';
    switch(feed.status){
     case 'cached':return time?'缓存 · '+time:'内置列表';
-    case 'offline':return visible().length?'离线 · '+(time?'上次更新 '+time:'内置列表'):'当前离线';
-    case 'partial':return '部分来源未更新'+(time?' · '+time:'');
-    case 'error':return '刷新失败'+(visible().length?'，显示上次结果':'');
+    case 'offline':return feed.items.length?'离线 · '+(time?'上次更新 '+time:'内置列表'):'当前离线';
+    case 'partial':return '部分数据未更新'+(time?' · '+time:'');
+    case 'error':return '刷新失败'+(feed.items.length?'，显示上次结果':'');
     default:return time?'更新于 '+time:'内置列表';
    }
  }
@@ -66,8 +70,8 @@
        next=Math.min(next,end);
        if(!row.uncertain&&end-now>nearWindow)next=Math.min(next,end-nearWindow);
      }
-     const id=row.code.toUpperCase(),last=entry.seen.get(id);
-     if(reading&&feed.items.some(r=>r.code===row.code)){
+     const id=displayCode(row.code),last=entry.seen.get(id);
+     if(reading&&feed.items.some(r=>displayCode(r.code)===id)){
        const value=soon?end:last||0;
        if(last!==value){
          entry.seen.delete(id);entry.seen.set(id,value);changed=true;
@@ -89,7 +93,7 @@
      dot?.remove();target.removeAttribute('aria-description');
    }
    if(Number.isFinite(next))tick=setTimeout(()=>{
-     if(opened()&&game===key){expire();paint()}
+     if(opened()&&game===key)expire();
      badge();
    },Math.min(2147483647,Math.max(1,next-now)));
  }
@@ -116,8 +120,8 @@
      // A poll with identical rows only needs to update the small status line.
      const previous=feed?.items||[];
      if(result){
-       const ids=new Map(previous.map(row=>[row.code,row.id]));
-       for(const row of result.items)row.id=ids.get(row.code)||row.id;
+       const ids=new Map(previous.map(row=>[displayCode(row.code),row.id]));
+       for(const row of result.items)row.id=ids.get(displayCode(row.code))||row.id;
        feed=result;
      }else feed={status:'error',items:previous,updated:feed?.updated||0};
      if(feedback&&!feed.items.some(row=>row.id===feedback.id))feedback=null;
@@ -153,36 +157,35 @@
      catch{completeProbe(key,null)}
    },delay);
  }
- function line(row){
-   const active=feedback?.id===row.id?feedback.state:'';
+ function line(row,now){
+   const expired=!live(row,now),active=!expired&&feedback?.id===row.id?feedback.state:'';
+   const display=esc(displayCode(row.code));
    const label=active==='done'?'已复制':active==='writing'?'复制中':'复制';
-   return '<div class="giftLine"><div class="giftMain"><b class="giftCode">'+esc(row.code)+'</b>'+
-     (active==='failed'?'<p class="giftHelp" role="alert">复制失败，按 Ctrl+C 复制选中的兑换码。</p>':'')+
+   return '<div class="giftLine'+(expired?' expired':'')+'"><div class="giftMain"><b class="giftCode">'+
+     (active==='failed'?esc(row.code):display)+'</b>'+
+     (active==='failed'?'<p class="giftHelp" role="alert">复制失败，请按 Ctrl+C 复制。</p>':'')+
      (row.reward?'<p>'+esc(row.reward)+'</p>':'')+'</div>'+
-     button('giftCopy:'+row.id,label,'giftCopy'+(active==='done'?' copied':''),'aria-label="'+label+' '+esc(row.code)+'"')+
-     '<div class="giftMeta"><span>'+esc(row.source)+'</span><span'+(near(row,Date.now())?' class="ending"':'')+'>'+deadline(row)+'</span></div></div>';
+     button('giftCopy:'+row.id,label,'giftCopy'+(active==='done'?' copied':''),'aria-label="'+label+' '+display+'"'+(expired?' disabled':''))+
+     '<div class="giftMeta"><span'+(near(row,now)?' class="ending"':'')+'>'+(expired?'已过期 · ':'')+deadline(row)+'</span></div></div>';
  }
- function results(rows){
-   if(rows.length)return '<div class="card giftList">'+rows.map(line).join('')+'</div>';
+ function results(now){
+   const rows=visible(now);
+   if(rows.length)return '<div class="card giftList">'+rows.map(row=>line(row,now)).join('')+'</div>';
    if(pending)return '';
    const reason=!feed?'请在桌面启动器中查看国服兑换码。':
      feed.status==='offline'?'没有可显示的本地兑换码，联网后可刷新。':
      feed.status==='error'?'暂时无法获取兑换码，请稍后刷新。':
-     feed.status==='partial'?'暂未获取到兑换码，稍后可再试。':'暂无未过期的兑换码';
+     feed.status==='partial'?'暂时无法获取兑换码，请稍后刷新。':'暂无兑换码';
    return '<div class="giftEmpty card"><p>'+reason+'</p></div>';
  }
  function body(){
-   const rows=visible();
    return '<div class="giftHeader"><div class="giftBar"><div class="giftHeading">'+gameImg(game)+
     '<div><b>'+esc(games[game].name)+'</b><p role="status">'+status()+'</p></div></div>'+
     (desktop()?button('giftRefresh',icon('reload',16)+'刷新','giftRefresh'+(pending?' spin':''),'aria-disabled="'+!!pending+'"'):'')+
-    '</div></div><div class="giftResults" aria-busy="'+!!pending+'">'+results(rows)+'</div>';
- }
- function foot(){
-   return visible().length?(feedback?.state==='done'?'已复制，请在游戏内兑换。':'复制后请在游戏内兑换。')+'时间均为北京时间。':'';
+    '</div></div><div class="giftResults" aria-busy="'+!!pending+'">'+results(Date.now())+'</div>';
  }
  function content(){
-   return title('国服兑换码')+'<div class="giftBody">'+body()+'</div><div class="panelFoot giftFoot" role="status">'+foot()+'</div>';
+   return title('国服兑换码')+'<div class="giftBody">'+body()+'</div>';
  }
  function paint(){
    if(!opened())return;
@@ -190,23 +193,27 @@
    if(!wrap)return;
    const prior=wrap.contains(document.activeElement)?document.activeElement.dataset.do:null;
    wrap.innerHTML=body();
-   layer.querySelector('.giftFoot').textContent=foot();
    if(prior){
-     const target=wrap.querySelector('[data-do="'+CSS.escape(prior)+'"]')||wrap.querySelector('[data-do=giftRefresh]');
+     const target=wrap.querySelector('[data-do="'+CSS.escape(prior)+'"]:enabled')||wrap.querySelector('[data-do=giftRefresh]');
      target?.focus({preventScroll:true});
+   }
+   if(feedback?.state==='failed'){
+     const code=wrap.querySelector('.giftHelp')?.previousElementSibling;
+     if(!code)return;
+     const selection=window.getSelection(),range=document.createRange();
+     range.selectNodeContents(code);
+     selection.removeAllRanges();selection.addRange(range);
    }
  }
  function expire(){
    clearTimeout(expiryTimer);
    if(!opened()||!feed)return;
-   const rows=visible();
-   if(rows.length!==feed.items.length){
-     feed.items=rows;
-     if(!rows.some(r=>r.id===feedback?.id))feedback=null;
-     paint();
-   }
-   const next=Math.min(...rows.filter(r=>r.expires!==null).map(r=>r.expires));
-   if(Number.isFinite(next))expiryTimer=setTimeout(expire,Math.min(2147483647,Math.max(1,next-Date.now())));
+   const now=Date.now(),rows=feed.items;
+   if(feedback&&!rows.some(r=>r.id===feedback.id&&live(r,now)))feedback=null;
+   if(layer.querySelectorAll('.giftLine.expired').length!==rows.filter(r=>!live(r,now)).length||
+      layer.querySelectorAll('.giftMeta .ending').length!==rows.filter(r=>near(r,now)).length)paint();
+   const next=Math.min(...rows.filter(r=>r.expires!==null&&live(r,now)).map(r=>r.expires));
+   if(Number.isFinite(next))expiryTimer=setTimeout(expire,Math.min(2147483647,Math.max(1,next-now)));
  }
  function finish(result){
    clearTimeout(requestTimer);
@@ -221,9 +228,9 @@
       !/^[0-9a-f]{32}$/.test(data.revision))return null;
    const seen=new Set(),items=[];
    for(const item of data.items){
-     if(!item||typeof item.code!=='string'||!item.code.trim()||seen.has(item.code)||
-       (item.expires!==null&&(!Number.isSafeInteger(item.expires)||!live(item))))continue;
-     seen.add(item.code);
+     if(!item||typeof item.code!=='string'||!item.code.trim()||seen.has(displayCode(item.code))||
+       (item.expires!==null&&(!Number.isSafeInteger(item.expires)||item.expires<=0||item.expires>253402271999999)))continue;
+     seen.add(displayCode(item.code));
      items.push({...item,id:data.serial+'-'+items.length});
    }
    return {status:data.status,updated:data.updated,items};
@@ -271,9 +278,6 @@
    paint();
    if(attempt.state==='failed'){
      const code=layer.querySelector('[data-do="giftCopy:'+id+'"]').parentElement.querySelector('.giftCode');
-     const selection=window.getSelection(),range=document.createRange();
-     range.selectNodeContents(code);
-     selection.removeAllRanges();selection.addRange(range);
      code.scrollIntoView({block:'nearest'});
    }
  }

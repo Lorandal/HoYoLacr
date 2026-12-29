@@ -19,7 +19,7 @@ internal sealed class LoginSurface
     internal SurfaceButton Switch {get;}
     internal StackPanel Actions {get;}=new(){Orientation=Orientation.Horizontal};
     internal TextBlock Source {get;}=new(){
-        FontSize=13,TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,
+        FontSize=13,TextAlignment=TextAlignment.Left,HorizontalAlignment=HorizontalAlignment.Center,TextWrapping=TextWrapping.Wrap,
         Margin=new Thickness(0,0,0,8),Visibility=Visibility.Collapsed
     };
 
@@ -156,12 +156,11 @@ internal sealed class LoginSurface
             Padding=new Thickness(16,12,16,12),CornerRadius=new CornerRadius(16),
             Child=new TextBlock{
                 FontFamily=Dialog.FontFamily,FontSize=14,Foreground=Dialog.Foreground,
-                LineHeight=23,TextWrapping=TextWrapping.Wrap,
-                Text=wishName!=null?"HOYO LACR+ 是第三方应用。手机可能显示米哈游启动器，登录权限可能超出只读，请核对后确认。\n"+
-                    $"本次仅用于读取角色和{wishName}记录，不保存登录，不更改启动器当前账号。":
-                    "HOYO LACR+ 是第三方应用。手机可能显示米哈游启动器，请核对授权范围。\n"+
-                    "可读取角色、便笺和社区进度。权限可能超出只读，签到需手动点击。"+
-                    (rememberAvailable?"\n勾选后仅当前 Windows 用户可使用，最长 30 天，退出账号后清除。共用设备请勿勾选。":"")
+                LineHeight=23,TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Left,
+                Text="HOYO LACR+ 是第三方应用，手机上可能显示「米哈游启动器」。权限可能超出只读范围，请核对后再授权。\n"+
+                    (wishName!=null?$"仅读取角色和{wishName}记录，不保存登录状态，不切换当前账号。":
+                    "可读取角色、便笺和社区进度。签到需手动点击。"+
+                    (rememberAvailable?"\n勾选后仅当前 Windows 用户可用，最长 30 天。退出账号后清除。共用设备请勿勾选。":""))
             }
         };
         var info=new ToggleButton{

@@ -88,15 +88,32 @@ internal sealed partial class GiftCodes
         internal static string Code(string? value)
         {
             string code=value?.Trim()??"";
-            if(code.Length is <3 or >64)throw new InvalidDataException("兑换码长度异常。");
+            if(!IsCode(code))throw new InvalidDataException("兑换码格式异常。");
+            return code;
+        }
+
+        // Use Unicode scalar values throughout. UTF-16 character classes split supplementary Han characters.
+        internal static bool IsCode(string code,bool announcement=false)
+        {
+            if(code.Length is <3 or >64)return false;
+            bool han=false,letter=false,digit=false;
+            int length=0;
             foreach(var rune in code.EnumerateRunes())
             {
-                if(rune.IsAscii&&(char.IsAsciiLetterOrDigit((char)rune.Value)||rune.Value is '-' or '_'))continue;
-                if(rune.Value is >=0x3400 and <=0x4dbf or >=0x4e00 and <=0x9fff or >=0x20000 and <=0x323af
-                    &&Rune.IsLetter(rune))continue;
-                throw new InvalidDataException("兑换码格式异常。");
+                length++;
+                if(rune.IsAscii)
+                {
+                    if(char.IsAsciiLetter((char)rune.Value))letter=true;
+                    else if(char.IsAsciiDigit((char)rune.Value))digit=true;
+                    else if(rune.Value is not ('-' or '_'))return false;
+                }
+                else if(rune.Value is >=0x3400 and <=0x4dbf or >=0x4e00 and <=0x9fff or >=0x20000 and <=0x323af
+                    &&Rune.IsLetter(rune))han=true;
+                else return false;
             }
-            return code;
+            if(length<3)return false;
+            // Free-text posts need a stronger signal than structured code fields. Short Han phrases are common.
+            return announcement?length<=32&&(han||letter&&length>=6):han||letter||digit;
         }
 
         internal static string Reward(string value)
