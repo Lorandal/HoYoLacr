@@ -65,7 +65,7 @@
         previous=value;
         lastUnsaved='';
       } catch {
-        if (lastUnsaved!==value) notify('设置未保存，仅当前窗口有效');
+        if (lastUnsaved!==value) notify('设置未保存，仅在当前窗口生效');
         lastUnsaved=value;
       }
     }
@@ -94,6 +94,6 @@
       window.lacrDesktop.maximized = event.data === 'maximized';
       edges.hidden=window.lacrDesktop.maximized;
       header();
-    } else if (event.data === 'linkFailed') notify('无法打开浏览器，请检查默认浏览器设置');
+    } else if (event.data === 'linkFailed') notify('无法打开链接，请检查默认浏览器设置');
   });
 })();

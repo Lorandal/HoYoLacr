@@ -46,6 +46,22 @@ internal sealed class ResourcePack : IDisposable
             }
         }, ct);
 
+    internal static Task<ResourcePack?> OpenInstalled(CancellationToken ct) =>
+        Task.Run<ResourcePack?>(() =>
+        {
+            try
+            {
+                var folder = Local(Path.Combine(AppContext.BaseDirectory, "Fonts"));
+                CheckParents(folder, false);
+                return Verify(folder, ct, installed:true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return null;
+            }
+        }, ct);
+
     internal static Task<ResourcePack> Deploy(string root, Func<string, Stream, CancellationToken, Task> fetch,
         CancellationToken ct) => Task.Run(async () =>
     {
@@ -124,12 +140,13 @@ internal sealed class ResourcePack : IDisposable
         }
     }
 
-    private static void CheckMembers(string folder)
+    private static void CheckMembers(string folder, bool installed = false)
     {
         Regular(folder, true);
         foreach (string path in Directory.EnumerateFileSystemEntries(folder))
         {
-            Require(Names.Contains(Path.GetFileName(path)));
+            string name = Path.GetFileName(path);
+            Require(Names.Contains(name) || (installed && name == "MiSans.LICENSE.txt"));
             Regular(path, false);
         }
     }
@@ -140,9 +157,9 @@ internal sealed class ResourcePack : IDisposable
         return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan);
     }
 
-    private static ResourcePack Verify(string folder, CancellationToken ct)
+    private static ResourcePack Verify(string folder, CancellationToken ct, bool installed = false)
     {
-        CheckMembers(folder);
+        CheckMembers(folder, installed);
         var result = new ResourcePack(folder);
         try
         {

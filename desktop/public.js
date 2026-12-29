@@ -89,9 +89,9 @@
     const still=!!(item&&!item.dynamic&&(data?.choice||!items.some(x=>x.dynamic)));
     const disabled=motion.reduce.matches||still;
     const detail=motion.reduce.matches?'系统已开启“减少动态效果”。':
-      still?'此背景仅有静态图片。':!media.videoEnabled(g)?'':
-      state.running.size?'游戏运行时暂停视频，退出后自动恢复。':
-      data?.failed?'视频播放失败，已改用静态背景。':data?.failedDownload?'视频下载失败，已保留静态背景。':
+      still?'该背景仅支持静态显示。':!media.videoEnabled(g)?'':
+      state.running.size?'游戏运行期间已暂停视频背景，退出游戏后自动恢复。':
+      data?.failed?'视频播放失败，已改用静态背景。':data?.failedDownload?'视频下载失败，暂用静态背景。':
       data?.offline&&!data?.url?'背景更新失败，暂用静态背景。':
       data?.loading?'正在下载视频…':'';
     return {disabled,detail,enabled:!disabled&&media.videoEnabled(g)};
@@ -102,7 +102,7 @@
     const {disabled,enabled,detail}=videoSettings(state.g);
     const changed=control.ariaPressed!==String(enabled)||control.disabled!==disabled;
     control.disabled=disabled;
-    control.title=disabled?detail:(enabled?'关闭视频背景':'静态背景 · 继续播放')+(detail?' · '+detail:'');
+    control.title=disabled?detail:(enabled?'暂停播放视频背景':'当前为静态背景，点击继续播放视频')+(detail?' · '+detail:'');
     if(changed){
       control.ariaPressed=String(enabled);
       const mark=enabled?'<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M5 3v12m8-12v12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>':icon(disabled?'photo':'play',18);
@@ -149,7 +149,7 @@
       control.style.left='9px';control.style.right='auto';control.style.top='12px';
     }
     control.disabled=status==='loading';
-    const reason=status==='pictures'?'资讯图片加载失败':feeds.has(g)?'更新失败，已保留上次资讯':'更新失败，当前显示内置资讯';
+    const reason=status==='pictures'?'资讯图片加载失败':feeds.has(g)?'更新失败，已保留上次的资讯':'更新失败，当前显示内置资讯';
     control.title=control.disabled?'正在重新加载资讯':reason+' · 重新加载';
     control.setAttribute('aria-label',control.title);
   }
@@ -266,7 +266,7 @@
       }
       rows.set(g,{list,offline:data.offline,unavailable,at:data.events?Date.now():previous?.at});
       if(previous?.pending&&state.pane==='events'&&state.eventGame===g){
-        notify(data.offline?(old.length?'更新失败，已保留上次日程':'日程更新失败，请稍后重试'):missing?missing+'更新失败':'活动日程已更新');
+        notify(data.offline?(old.length?'更新失败，仍显示上次的活动日程':'活动日程更新失败，请稍后重试'):missing?missing+'更新失败':'活动日程已更新');
       }
       if(state.pane==='events'&&state.eventGame===g)refresh();
     }
@@ -374,7 +374,7 @@
            '<span class="lane"><span class="runBar c'+(e.i%4)+'" style="grid-column:'+(a+5)+'/'+(b+6)+'">'+(b-a>=4?stamp(e.begin)+' – '+stamp(e.finish):'')+'</span></span>'+
            '<span class="until '+(e.finish>now&&e.begin<=now&&day(e.finish)-today<=2?'soon':'')+'">'+label+icon('right',16)+'</span>','eventRow','title="'+esc(e.title)+'"');
          return eventRowLink(row,e.link,e.title);
-       }).join('')||'<p class="noEvents">'+(loading?'正在加载活动日程…':record?.offline?'日程更新失败，请稍后重试。':missing?missing+'更新失败，请稍后重试。':'当前筛选范围内暂无已确定时间的活动。')+'</p>'
+       }).join('')||'<p class="noEvents">'+(loading?'正在加载活动日程…':record?.offline?'活动日程更新失败，请稍后重试。':missing?missing+'更新失败，请稍后重试。':'暂无符合筛选条件的活动。')+'</p>'
      }</div></div>`;
   }
   document.addEventListener('visibilitychange',update);

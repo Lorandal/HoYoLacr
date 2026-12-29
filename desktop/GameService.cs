@@ -13,6 +13,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     private readonly TouchPreferences touch = new(frameRoot);
     private readonly Dictionary<string, Install> installed = Product.All.ToDictionary(p => p.Key, _ => Install.Missing);
     private readonly Dictionary<string, int> tracked = new();
+    private readonly Dictionary<string, string> pendingFolders = new();
     private readonly Dictionary<string, (string Path, long Until)> starting = new();
     private Install official = Install.Missing;
     private readonly SemaphoreSlim access = new(1, 1);
@@ -36,6 +37,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         if (!access.Wait(0)) return null;
         try
         {
+            if (pendingFolders.TryGetValue(game.Key, out var selected)) return selected;
             return installed.GetValueOrDefault(game.Key) is { Ready: true, Path: { } file }
                 ? Path.GetDirectoryName(file) : null;
         }
@@ -124,8 +126,13 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                     if (tracked.ContainsKey(key!) || starting.ContainsKey(key!)) return Snapshot("folderBusy", key);
                     if (!offline && !reset) await catalog.RefreshAsync(true, token);
                     result = await Task.Run(() => choices.Choose(folderTarget, reset ? null : selection, catalog[folderTarget]), token);
+                    // Remember only for this session. Never replace a verified game
+                    // with a folder whose channel still needs confirmation.
+                    if (result is "folderRegistration" or "folderVersionConflict" or "folderCatalog" or "folderMarker")
+                        pendingFolders[folderTarget.Key] = selection!;
                     if (result is "folderLinked" or "folderReset")
                     {
+                        pendingFolders.Remove(folderTarget.Key);
                         await Task.Run(() =>
                         {
                             using var verified = source.Game(folderTarget, catalog[folderTarget]);

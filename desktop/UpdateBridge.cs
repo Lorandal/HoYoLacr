@@ -77,7 +77,7 @@ internal sealed partial class LaunchWindow
     private void NetworkAvailable(object? sender,NetworkAvailabilityEventArgs e)
     {
         if(e.IsAvailable&&!Dispatcher.HasShutdownStarted)
-            _=Dispatcher.InvokeAsync(()=>{if(!closed)updates?.Reconnect();},DispatcherPriority.Background);
+            _=Dispatcher.InvokeAsync(()=>{if(!closed){updates?.Reconnect();newArt?.Reconnect();}},DispatcherPriority.Background);
     }
 
     private void CloseUpdates()

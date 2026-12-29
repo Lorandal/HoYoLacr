@@ -28,6 +28,15 @@ internal sealed record Product(string Key, string Biz, string Id, string Title, 
 
 internal sealed record PublicBuild(string Version, string? Md5, string? Preload, bool Online)
 {
+    // Older retail executables may identify a game that needs an update.
+    // They never authorize a launch or supply a digest for the current version.
+    internal IReadOnlyDictionary<string,string>? Earlier { get; init; }
+    internal bool Ambiguous { get; init; }
+    internal string? Identify(string hash)
+    {
+        if (string.Equals(hash, Md5, StringComparison.OrdinalIgnoreCase)) return Version;
+        return Earlier?.GetValueOrDefault(hash);
+    }
     internal static PublicBuild Bundled(Product p) => new(p.Release, p.PublishedDigest, null, false);
 }
 
@@ -103,16 +112,28 @@ internal sealed class ProductionCatalog
             if (!Product.IsVersion(preload) || Version.Parse(preload!) <= Version.Parse(tag!)) preload = null;
 
             string? digest = previous.Version == tag ? previous.Md5 : null;
+            var earlier = previous.Earlier;
+            bool ambiguous = previous.Version == tag && previous.Ambiguous;
             var values = scans.Where(x => Field(x, "game_id") == game.Id).ToList();
             if (values.Count == 1 && values[0].TryGetProperty("game_exe_list", out var exes)
                 && exes.ValueKind == JsonValueKind.Array)
             {
-                var hashes = exes.EnumerateArray().Where(e => Field(e, "version") == tag)
-                    .Select(e => Field(e, "md5")).Where(v => v != null && Regex.IsMatch(v, @"\A[0-9a-fA-F]{32}\z"))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                if (hashes.Length == 1) digest = hashes[0];
+                var entries = exes.EnumerateArray().Select(e => (Version:Field(e,"version"), Hash:Field(e,"md5")))
+                    .Where(e => Product.IsVersion(e.Version) && e.Hash != null && Regex.IsMatch(e.Hash, @"\A[0-9a-fA-F]{32}\z"))
+                    .GroupBy(e => e.Version!).Select(g => (Version:g.Key, Hashes:g.Select(e => e.Hash!)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray())).ToArray();
+                var hashes = entries.FirstOrDefault(e => e.Version == tag).Hashes;
+                if (hashes != null)
+                {
+                    ambiguous = hashes.Length != 1 || entries.Any(e => e.Version != tag &&
+                        e.Hashes.Contains(hashes[0], StringComparer.OrdinalIgnoreCase));
+                    digest = ambiguous ? null : hashes[0];
+                }
+                earlier = entries.Where(e => e.Hashes.Length == 1 && Version.Parse(e.Version) < Version.Parse(tag!))
+                    .GroupBy(e => e.Hashes[0], StringComparer.OrdinalIgnoreCase).Where(g => g.Count() == 1)
+                    .ToDictionary(g => g.Key, g => g.Single().Version, StringComparer.OrdinalIgnoreCase);
             }
-            current[game.Key] = new PublicBuild(tag!, digest, preload, true);
+            current[game.Key] = new PublicBuild(tag!, digest, preload, true) { Earlier = earlier, Ambiguous = ambiguous };
         }
     }
 }

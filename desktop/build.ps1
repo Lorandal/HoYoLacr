@@ -28,7 +28,6 @@ if ($channel -notin 'Dev','Beta' -or $number -notmatch '^[0-9]+\.[0-9]+\.[0-9]{1
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Launcher.manifest') -Raw -Encoding UTF8
 if ($manifest.assembly.assemblyIdentity.version -ne $number) { throw 'Manifest and version.props do not agree.' }
 $date = $cn.ToString('yyyyMMdd')
-$version = "$channel.$($number)_$date"
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $snapshotDirectory = Join-Path $work 'source-snapshots'
 $null = New-Item -ItemType Directory -Force -Path $snapshotDirectory
@@ -67,6 +66,8 @@ function New-LauncherSnapshot([string]$Destination) {
 }
 $snapshotTemp = Join-Path $snapshotDirectory 'current.zip'
 $hash = New-LauncherSnapshot $snapshotTemp
+$suffix = if ($channel -ceq 'Beta') { $hash.Substring(0,7).ToUpperInvariant() } else { $date }
+$version = "$channel.$($number)_$suffix"
 
 # Forward slashes avoid a trailing Windows backslash before a quoted argument.
 $buildSettings = @("-p:BaseIntermediateOutputPath=$intermediate/", "-p:BaseOutputPath=$bin/", "-p:UseSharedCompilation=false")
@@ -83,7 +84,7 @@ $snapshot = Join-Path $snapshotDirectory "$hash.zip"
 $name = 'HOYO LACR+.exe'
 $built = (Get-Item -LiteralPath (Join-Path $release $name)).VersionInfo
 if ($built.ProductVersion -ne $version -or $built.FileVersion -ne $number) { throw "Unexpected EXE version $($built.ProductVersion) / $($built.FileVersion)" }
-Write-Output "$version  $($hash.Substring(0,7).ToUpperInvariant())  $($cn.ToString('yyyy-MM-dd HH:mm:ss'))"
+Write-Output "$version  $($cn.ToString('yyyy-MM-dd HH:mm:ss'))"
 $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 $target = Join-Path $OutputDirectory $name
 Copy-Item -LiteralPath (Join-Path $release $name) -Destination $target -Force

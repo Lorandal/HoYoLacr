@@ -27,6 +27,8 @@ internal sealed class LauncherUpdates : IDisposable
     private string? installer;
     private int progress;
     private bool started,checking,preparing,installing,disposed;
+    private bool? retryAfterPreparation;
+    private string resourceMessage="";
 
     internal LauncherUpdates(string root,Version installed,Action<object> send,Action<ResourcePack> attach,
         Func<bool> canRestart,Action exit,ReleaseFeed? client=null,FontOrigin? origin=null,Action? artworkReady=null)
@@ -54,7 +56,7 @@ internal sealed class LauncherUpdates : IDisposable
     private void Notify()
     {
         if(!disposed)send(new {type="appUpdate",source,stage,version=update?.Version??"",
-            notes=update?.Notes??"",progress,resources=resource,message});
+            notes=update?.Notes??"",progress,resources=resource,message,resourceMessage=resource=="failed"?resourceMessage:""});
     }
 
     // Begin disk validation alongside WebView initialization. No download blocks navigation.
@@ -72,7 +74,15 @@ internal sealed class LauncherUpdates : IDisposable
         if(!started||disposed||installing)return;
         var check=checking||stage=="failed"&&update==null;
         if(check&&!checking)_=Check();
-        if(resource=="failed")_=Prepare(refresh:!check);
+        ResumeResources(!check);
+    }
+
+    // An ongoing download can still fail after connectivity or the selected
+    // mirror has changed. Coalesce those signals and retry only if it failed.
+    private void ResumeResources(bool refresh)
+    {
+        if(preparing)retryAfterPreparation=refresh;
+        else if(resource=="failed")_=Prepare(refresh:refresh);
     }
 
     internal void Handle(string command)
@@ -107,11 +117,11 @@ internal sealed class LauncherUpdates : IDisposable
         catch(Exception e) when(e is UnauthorizedAccessException or IOException)
         {
             try{File.Delete(temp);}catch{}
-            message="更新源未保存，请检查磁盘空间或目录权限。";Notify();return;
+            message="无法保存更新源设置，请检查磁盘空间和文件夹的写入权限。";Notify();return;
         }
         if(installer==null)_=Check();
         else Notify();
-        if(resource=="failed")_=Prepare(refresh:installer!=null);
+        ResumeResources(installer!=null);
     }
 
     private async Task Check()
@@ -184,12 +194,20 @@ internal sealed class LauncherUpdates : IDisposable
             {
                 resource="fetching";Notify();
                 var current=catalog!;
-                try { opened=await ResourcePack.Deploy(resources,(name,stream,token)=>current.Fetch(fontOrigin,name,stream,token),ct); }
+                // Bad source bytes may be recovered from the signed installer.
+                // A blocked local cache would also reject that installer, so never fetch it for a disk error.
+                async Task Fetch(string name,Stream stream,CancellationToken token)
+                {
+                    try { await current.Fetch(fontOrigin,name,stream,token).ConfigureAwait(false); }
+                    catch(InvalidDataException e) { throw new FontContentException(e); }
+                }
+                try { opened=await ResourcePack.Deploy(resources,Fetch,ct); }
                 catch(Exception e) when(!ct.IsCancellationRequested&&current.Backup!=null&&
-                    e is System.Net.Http.HttpRequestException or InvalidDataException or OperationCanceledException)
+                    e is System.Net.Http.HttpRequestException or FontContentException or OperationCanceledException)
                 {
                     opened=await RecoverFonts(current.Backup,ct);
                 }
+                catch(InvalidDataException e) { throw new FontCacheException(e); }
                 ct.ThrowIfCancellationRequested();
                 attach(opened);
                 pinned=opened;
@@ -197,15 +215,37 @@ internal sealed class LauncherUpdates : IDisposable
             }
             resource="ready";
         }
-        catch(Exception){resource="failed";}
+        catch(Exception error)
+        {
+            resource="failed";
+            // Network events cannot resolve invalid signatures or local write failures.
+            if(error is not (System.Net.Http.HttpRequestException or OperationCanceledException or FontContentException))
+                retryAfterPreparation=null;
+            string reason=error switch
+            {
+                FontCacheException=>"无法使用字体缓存，请检查缓存文件夹后重试。",
+                IOException or UnauthorizedAccessException=>"请检查磁盘空间和文件夹的写入权限后重试。",
+                FontContentException or InvalidDataException or CryptographicException=>"校验失败，请切换更新源后重试。",
+                _=>"请检查网络连接或切换更新源后重试。"
+            };
+            resourceMessage=(pinned!=null?"字库可用，但图鉴图片列表加载失败。":catalog!=null?
+                "图鉴图片列表已加载，中文暂用系统字体。":"")+reason;
+        }
         finally
         {
             opened?.Dispose();
             if(path!=null)Discard(path);
             preparing=false;
-            Notify();
+            var retry=retryAfterPreparation;
+            retryAfterPreparation=null;
+            if(!disposed&&started&&resource=="failed"&&retry.HasValue)
+                _=Prepare(refresh:retry.Value);
+            else Notify();
         }
     }
+
+    private sealed class FontContentException(Exception error) : Exception("字体来源校验失败。",error);
+    private sealed class FontCacheException(Exception error) : IOException("字体缓存不可用。",error);
 
     private static async Task<ResourcePack?> InstalledFonts(string root,CancellationToken ct)
     {
@@ -223,7 +263,11 @@ internal sealed class LauncherUpdates : IDisposable
                 await input.CopyToAsync(target,token);
             },ct);
         }
-        catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){return null;}
+        catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            // A read-only or obstructed profile must not disable the installed edition.
+            return await ResourcePack.OpenInstalled(ct);
+        }
     }
 
     // The backup is a normal, signed installation package. Treat it strictly as
@@ -325,7 +369,7 @@ internal sealed class LauncherUpdates : IDisposable
                 installer=null;stage="failed";
                 message="安装包校验未通过，请重新下载。";
             }
-            else message="未能打开安装程序，请检查系统提示后重试。";
+            else message="无法启动安装程序，请查看系统提示后重试。";
         }
         finally{installing=false;Notify();}
     }
@@ -352,8 +396,8 @@ internal sealed class LauncherUpdates : IDisposable
 
     private static string Failure(Exception error,string action)=>error switch
     {
-        InvalidDataException or CryptographicException=>"更新校验未通过，已停止。请稍后重试。",
-        IOException or UnauthorizedAccessException=>"无法保存文件，请检查可用空间和目录权限。",
+        InvalidDataException or CryptographicException=>"校验未通过，已停止更新。请稍后重试。",
+        IOException or UnauthorizedAccessException=>"无法保存文件，请检查磁盘空间和文件夹的写入权限。",
         _=>action+"失败，请检查网络或切换更新源。"
     };
 

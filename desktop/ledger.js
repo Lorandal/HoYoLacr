@@ -68,11 +68,11 @@
     stats.set(item,data);return data;
   }
   function label(){
-    if(current()?.pools.some(p=>p.missing))return '部分记录缺少等级';
-    return state.record==='beyond'?'常驻与活动 · 其他单列':'本机记录 · '+count()+' 个 UID';
+    if(current()?.pools.some(p=>p.missing))return '部分记录缺少物品等级';
+    return state.record==='beyond'?'常驻、活动和其他分开统计':'本机记录 · '+count()+' 个 UID';
   }
   function scope(){
-    let note='按游戏和 UID 分别统计。首个周期起点不明时，只显示已知抽数，不计入平均值。';
+    let note='按游戏和 UID 分别统计。首个周期起点不明时，仅显示已知抽数，不计入平均值。';
     if(state.record==='beyond')note+='类型 20012 和 20022 归入「其他颂愿」，不计入常驻和活动。';
     else if(state.record==='nap')note+='独家重映和音擎回响各自计算保底。';
     else if(state.record==='hkrpg')note+='联动跃迁独立计数。';
@@ -86,7 +86,7 @@
     if(readAllFor!==state.record)readAllFor='';
     const role=!b?'':count()>1?button('uids','UID '+uid()+' '+icon('down',14),'uid recordUid','aria-haspopup="dialog"'):
       '<span class="recordUid">UID '+uid()+'</span>';
-    const scopeHint='默认按账号和卡池比对，整页记录都已保存时停止。勾选后可补查更早的记录。';
+    const scopeHint='默认按账号和卡池逐页比对，遇到整页重复记录就停止。勾选后可查更早的记录。';
     const scopeChoice=canSync?button('readAll','<span class="box" aria-hidden="true">'+icon('check',14,2.6)+'</span>本次全部读取',
       'historyReadAll','role="checkbox" aria-checked="'+(queued?.readAll??(readAllFor===state.record))+'" title="'+scopeHint+'" aria-description="'+scopeHint+'" '+locked):'';
     return `<div class="dataHero ${g}">${img(g+'.webp','art')}<div class="wash"></div>
@@ -98,15 +98,15 @@
      </div>${scopeChoice}</div></div>`;
   }
   function emptyState(){
-    if(error)return empty('folder','无法读取本地记录','原记录已保留。请检查 Windows 账户和文件权限。','readAgain','重新读取');
+    if(error)return empty('folder','无法读取本地记录','原记录已保留，请检查 Windows 账户和文件权限。','readAgain','重新读取');
     if(queued)return empty('reload','正在读取本机记录…','<span role="status">'+caption(queued.game)+' · '+scopeName(queued)+'</span>','cancelQueued','取消更新');
     if(!loaded)return '<section class="empty"><p>正在读取本机记录…</p></section>';
     if(state.record==='bh3')return empty('star','还没有补给记录','可导入 LACR 备份。','pickDraw','选择记录文件');
     if(state.record==='hyg')return empty('star','还没有'+logName()+'记录',
-      '暂不支持直接更新。可导入 LACR 备份或 Lotus 单人记录库。',
+      '暂不支持直接更新，可导入 LACR 备份或 Lotus 单人记录库。',
       'pickDraw','选择记录文件');
     const playing=state.running.has(sideGame());
-    return empty('star','还没有'+logName()+'记录','在'+(playing?caption(sideGame()):'游戏')+'中打开'+logName()+'记录，等列表加载后再更新。','sync','更新记录')
+    return empty('star','还没有'+logName()+'记录','在'+(playing?caption(sideGame()):'游戏')+'中打开'+logName()+'记录，等列表加载完再更新。','sync','更新记录')
   }
   const reference='<a href="https://uigf.org/zh/standards/UIGF.html" target="_blank" rel="noopener noreferrer">UIGF 格式说明 ↗</a>';
   const fileLimits='每次最多 100 个文件，单个不超过 48 MiB，合计不超过 96 MiB。';
@@ -169,13 +169,13 @@
       (offer&&!offer.id?row('checkImport','米游社读取暂不可用','重新检查','reload','',off()):'')+
       (offer?.qr?row('wishQr',methodNames.wishQr,'','qr','',off()):'')+
       (offer?.account?row('wishAccount',methodNames.wishAccount,'','user','',off()):'')+
-      row('pasteHistory',methodNames.link,'读取剪贴板','out','','title="点击后仅读取已复制的官方记录链接，不保存链接" '+off())+
-      row('activityHistory',methodNames.activity,'先打开游戏记录页','keyboard','','title="在后台查找游戏内打开的记录页" '+off())+
+      row('pasteHistory',methodNames.link,'读取剪贴板','out','','title="点击后读取剪贴板中的官方记录链接，不保存链接" '+off())+
+      row('activityHistory',methodNames.activity,'先打开游戏记录页','keyboard','','title="在后台查找已打开的游戏记录页" '+off())+
       toggle('importReadAll','本次全部读取',readAllFor===key,'',!!request));
     let rows=known?row('importLocal',known,'','import','',off()):'';
-    rows+=row('syncAll','从四款工具一起导入','','folder','原神、崩坏：星穹铁道、绝区零、千星奇域',off());
+    rows+=row('syncAll','同时从四款工具导入','','folder','原神、崩坏：星穹铁道、绝区零、千星奇域',off());
     return title('导入记录')+direct+group('从文件导入',row('pickDraw','选择记录文件','可多选','import','UIGF 4.0–4.2、GIGF 2.x / 3.0、SRGF 1.0、LACR 备份',fileAttrs))+
-      group('从本机软件导入',rows)+'<p class="sectionNote">文件仅在本机处理，确认后才合并，原文件不变。'+reference+'</p>';
+      group('从本机软件导入',rows)+'<p class="sectionNote">仅在本机处理。确认后才合并，不修改原文件。'+reference+'</p>';
   }
   const historyNames={
     hk4e:{301:'角色活动祈愿',302:'武器活动祈愿',500:'集录祈愿',200:'常驻祈愿',100:'新手祈愿'},
@@ -208,7 +208,7 @@
   const wishRequest=q=>q.startsWith('wishQr:')||q.startsWith('wishAccount:');
   const updating=()=>request.startsWith('update:')||request.startsWith('link:')||request.startsWith('activity:')||wishRequest(request);
   const canStartUpdate=()=>!request||request==='read'&&!queued||cancelled;
-  const instructions=()=>'在'+caption(state.record)+'正式服打开'+logName()+'记录，等列表加载后重试。';
+  const instructions=()=>'在'+caption(state.record)+'正式服打开'+logName()+'记录，等列表加载完再试。';
   // The host owns the operation, including its scope. Never infer eligibility
   // from a progress message, the installed game or a community login.
   function wishOffer(prev,d){
@@ -317,7 +317,7 @@
     const [label,info]=progressText();
     return dim('正在更新'+logName()+'记录',ledgerInfo(caption(state.record)+' · '+methodLabel()+'正式服 · '+scopeName()+
       '<span class="file historyStatus" role="status"><b>'+label+'</b><span>'+info+'</span></span>'+
-      (attempt?.readAll?'仅限官方可查的记录。':'各卡池读到整页重复记录时停止。')+
+      (attempt?.readAll?'只读取官方可查的记录。':'各卡池遇到整页重复记录就停止。')+
       '确认后才保存。'),cancel,'reload')
   }
   function problemPanel(){
@@ -331,39 +331,39 @@
     const found=attempt?.unrecognized&&ready;
     const locating=problem==='noInstall'&&!found&&!busy&&(!method||method==='activity');
     const installHint=offer?
-      (busy?'可用米游社读取，或退出游戏后选择目录。':'可选择原神正式服目录，也可用米游社读取。'):
+      (busy?'可用米游社读取，或退出游戏后选择目录。':'请选择原神正式服目录，或用米游社读取。'):
       (busy?caption(product)+(starting?'正在启动':'运行中')+'，请退出游戏后再选择正式服目录。':
         '请选择'+caption(product)+'正式服目录，验证后继续更新。');
     const [heading,detail]={
-      noInstall:found?['已识别'+caption(product)+'正式服','可以继续本次更新。']:
-        ['尚未确认正式服安装',installHint],
-      noPage:['还没找到'+logName()+'记录页',offer?'在原神中打开祈愿记录后重试，或用米游社读取。':open],
-      pageNotUpdated:['本地记录页尚未更新',offer?'在游戏内翻页后重试，或用米游社读取。':'最近两小时内无更新，本次未联网查询。请在游戏内翻页后重试。'],
-      oldPage:['记录查询授权已过期',offer?'重新打开游戏内的祈愿记录，或用米游社读取。':'请在游戏中重新打开记录页，等列表加载后重试。'],
-      pageAuth:['未能验证记录页授权','请核对游戏账号，重新打开记录页后重试。'],
+      noInstall:found?['已识别'+caption(product)+'正式服','可继续更新记录。']:
+        ['未识别到正式服目录',installHint],
+      noPage:['未找到'+logName()+'记录页',offer?'在原神中打开祈愿记录后重试，或用米游社读取。':open],
+      pageNotUpdated:['本地记录页尚未更新',offer?'在游戏内翻页后重试，或用米游社读取。':'近两小时没有更新，未联网查询。请在游戏内翻页后重试。'],
+      oldPage:['记录查询授权已过期',offer?'重新打开游戏内的祈愿记录，或用米游社读取。':'请在游戏中重新打开记录页，等列表加载完再试。'],
+      pageAuth:['无法验证记录页授权','请核对游戏账号，重新打开记录页后重试。'],
       activityUnavailable:['未找到可用的记录页',open],
-      wishNoRole:['未找到'+caption(product)+'正式服角色','请在米游社确认角色绑定，或从游戏读取。'],
-      wishDifferentRole:['无法确认'+logName()+'记录所属角色',method?'请核对'+caption(state.record)+'角色，再选择读取方式。':
+      wishNoRole:['未找到'+caption(product)+'正式服角色','请在米游社检查角色绑定，或从游戏读取。'],
+      wishDifferentRole:['无法确认'+logName()+'记录属于哪个角色',method?'请核对'+caption(state.record)+'角色，再选择读取方式。':
         '请在原神中打开目标角色的祈愿记录，再从游戏读取。'],
-      wishUnavailable:['暂时无法通过米游社读取','请从游戏读取'+logName()+'记录，或稍后再试。'],
-      wishVerify:['需要米游社验证','请在米游社 App 完成验证后重试。'],
+      wishUnavailable:['暂时无法从米游社读取','请从游戏读取'+logName()+'记录，或稍后再试。'],
+      wishVerify:['需要验证','请在米游社 App 完成验证后重试。'],
       wishSessionExpired:['本次读取授权已过期',method?'请重新选择读取方式。':offer?'可扫码继续，或从游戏读取。':'请从游戏重新读取祈愿记录。'],
-      historyDenied:['记录查询被拒绝（HTTP 403）','原记录未改动，请稍后重试。'],
-      historyRejected:['官方未接受本次查询','本次未写入，请稍后重试。'],
-      historyHttp:['记录查询未完成','原记录未改动，请稍后重试。'],
-      historyUnavailable:['记录服务暂时不可用','原记录未改动，请稍后重试。'],
-      historyRole:['未能确定补给记录所属角色',open],
-      historyInvalid:['记录内容未通过校验','本次未写入，请稍后重新读取。'],
-      pageBusy:['记录页暂时无法读取',offer?'等记录加载后重试，或用米游社读取。':'等记录加载后重试。若仍失败，请检查游戏目录的读取权限。'],
+      historyDenied:['查询被拒绝（HTTP 403）','原记录已保留，请稍后重试。'],
+      historyRejected:['官方未接受查询','未保存新记录，请稍后重试。'],
+      historyHttp:['记录查询未完成','原记录已保留，请稍后重试。'],
+      historyUnavailable:['记录服务暂时不可用','原记录已保留，请稍后重试。'],
+      historyRole:['未能确定补给记录属于哪个角色',open],
+      historyInvalid:['记录内容未通过校验','未保存新记录，请稍后重新读取。'],
+      pageBusy:['记录页暂时无法读取',offer?'等记录加载完再试，或用米游社读取。':'等记录加载完再试。若仍失败，请检查游戏目录的读取权限。'],
       wrongPage:['无法识别这条记录链接',method==='link'?'请复制'+caption(state.record)+'正式服的官方'+logName()+'记录链接后重试。':
         open],
-      historyChanged:['本次记录不一致','本次未写入。请核对游戏账号，重新打开记录页后重试。'],
-      historyLimit:['查询次数过多','本次未写入。请稍后重新打开游戏记录页再试。'],
-      historyNetwork:['连接游戏服务失败','请检查网络后重试。原有记录保持不变。'],
-      historyTimeout:['本次查询超时','请检查网络后重试。原有记录保持不变。'],
+      historyChanged:['查询结果不一致','未保存新记录。请核对游戏账号，重新打开记录页后重试。'],
+      historyLimit:['查询次数过多','未保存新记录。请稍后重新打开游戏记录页再试。'],
+      historyNetwork:['连接游戏服务失败','原记录已保留，请检查网络后重试。'],
+      historyTimeout:['本次查询超时','原记录已保留，请检查网络后重试。'],
       busy:['启动器正在处理其他任务','请稍后重试。'],
-      locked:['无法读取本地记录','原记录已保留。请检查 Windows 账户和文件权限。']
-    }[problem]||['未能读完全部记录','本次未写入。请在游戏中重新打开记录页后重试。'];
+      locked:['无法读取本地记录','原记录已保留，请检查 Windows 账户和文件权限。']
+    }[problem]||['未能读取全部记录','未保存新记录。请在游戏中重新打开记录页后重试。'];
     const context=ledgerInfo(methodLabel()+scopeName()+(failedAt?' · '+failedAt:'')+'<br>'+detail);
     const chooseFolder=()=>pair('dismiss','取消','chooseFolder:'+product,'选择目录',window.lacrGames?.playDisabled?.(product));
     if(method){
@@ -416,8 +416,8 @@
     const guide=changed&&current()&&(jump||d.online&&d.uid!==current().uid)?
       '<br>保存后将显示该 UID 的记录，不会切换登录账号。':'';
     const incomplete=d.bad||d.skipped||d.files?.some(f=>f.failed||!f.rows);
-    return dim(changed?(d.online?'确认更新记录':'确认合并记录'):(d.conflict?'已保留原有记录':incomplete?'本次未合并记录':d.online&&!attempt?.readAll?'未发现新记录':'记录已是最新'),
-      ledgerInfo(note+files+'<span class="file historySummary">'+result+'</span>'+source+(changed?'记录用当前 Windows 账户加密保存。':'')+guide)+reselect,
+    return dim(changed?(d.online?'确认更新记录':'确认合并记录'):(d.conflict?'已保留原有记录':incomplete?'未合并记录':d.online&&!attempt?.readAll?'未发现新记录':'记录已是最新'),
+      ledgerInfo(note+files+'<span class="file historySummary">'+result+'</span>'+source+(changed?'记录将用当前 Windows 账户加密保存。':'')+guide)+reselect,
       request==='commit'?button('commitDraw','正在保存…','primary full','disabled'):
       changed?pair('discardDraw','取消','commitDraw',request.startsWith('pick:')?'核对中…':request?'合并中…':d.online?'确认更新':jump?'确认并查看':'确认合并',!!request):button('discardDraw','完成','primary full',off()),d.online?'reload':'import')
   }
@@ -465,8 +465,8 @@
      '<p class="sectionNote">'+(format==='local'?'JSON 备份可重新导入 HOYO LACR+。':reference)+'</p>'+
      '<div class="panelFoot"><p class="sectionNote">'+scope+' · '+titles[format]+'</p>'+
        '<p class="warn" style="margin-bottom:10px">导出文件未加密，包含完整游戏 UID。'+
-       (missing?'将跳过 '+comma(missing)+' 条不兼容记录。改用「LACR 完整备份」可全部保留。':
-        format!=='local'&&selected().some(x=>x.extraFields)?'此格式会省略区服或期次，可改用「LACR 完整备份」。':'')+'</p>'+
+       (missing?'将跳过 '+comma(missing)+' 条不兼容记录。改用「LACR 完整备份」可保留全部记录。':
+        format!=='local'&&selected().some(x=>x.extraFields)?'此格式不保留区服或期次，可改用「LACR 完整备份」。':'')+'</p>'+
        button('writeDraw',request?'导出中…':'确认导出 '+comma(allowed)+' 条…','primary full',!allowed||request?'disabled':'title="下一步选择保存位置"')+'</div>'
   }
   const segmentSize=25;
@@ -509,7 +509,7 @@
     const index=Math.min(v.mark.index,v.count-1);
     const first=v.hits?v.hits[index]:v.cache.get(Math.floor(index/segmentSize))?.[index%segmentSize];
     return '<div class="'+cls+' ledgerStrip '+v.kind+'" tabindex="0" role="list" aria-label="'+label+
-      '" aria-description="左右滑动或滚动鼠标滚轮查看。按 Home 回到开头，按 End 到末尾。" aria-keyshortcuts="Home End ArrowLeft ArrowRight PageUp PageDown">'+
+      '" aria-description="左右滑动或使用鼠标滚轮查看。按 Home 回到开头，按 End 到末尾。" aria-keyshortcuts="Home End ArrowLeft ArrowRight PageUp PageDown">'+
       '<div class="ledgerTrack">'+(first?v.renderItem(first):'')+'</div></div>';
   }
   function strip(hits,kind,renderItem){
@@ -811,7 +811,7 @@
     switch(type){
       case 'recordChooser':{
         const multiple=entries.filter(b=>entries.some(x=>x.key===b.key&&x.index!==b.index));
-        return multiple.length?chooseGame(true)+group('多账号快捷切换',multiple.map(b=>tag('bookGame:'+b.index,
+        return multiple.length?chooseGame(true)+group('切换记录账号',multiple.map(b=>tag('bookGame:'+b.index,
           '<span class="rText">'+caption(b.key)+'<small>UID '+accountName(b)+' · '+comma(b.total)+' 条</small></span>'+icon('check',18),b===current(),'row uidRow')).join('')):null;
       }
       case 'uids':return title('选择 UID')+group('',matched().map(b=>tag('book:'+b.index,'<span class="rText">UID '+accountName(b)+'</span>'+comma(b.total)+' 条'+icon('check',18),b===current(),'row uidRow')).join(''));
@@ -1076,13 +1076,13 @@
     }
     if(visible)refresh();
     if(['exported','verified'].includes(d.result)&&panel==='export'||d.result==='expired'&&panel==='importPreview')hide();
-    const message={...libraryProblems,expired:'确认已超时，请重新读取记录',invalid:'无法读取文件，请检查格式、大小和访问权限',
-      planetInvalid:'无法读取备份。请关闭 Lotus，选择单人国服记录库',commitError:'保存失败，原记录已保留。请检查磁盘空间和写入权限后重试。',
-      unsupported:'未找到兼容的国服正式服记录',busy:'正在处理其他记录',empty:'未找到本机记录，可改从文件导入',
+    const message={...libraryProblems,expired:'确认超时，请重新读取记录',invalid:'无法读取文件，请检查格式、大小和访问权限',
+      planetInvalid:'无法读取备份。请先关闭 Lotus，再选择国服单人记录库',commitError:'保存失败，原记录已保留。请检查磁盘空间和写入权限后重试。',
+      unsupported:'未找到兼容的国服正式服记录',busy:'正在处理其他记录',empty:'未找到本机记录，可从文件导入',
       exportMismatch:'导出校验未通过，未写入文件。原记录已保留。',
       exportRegion:'部分记录缺少区服，未写入文件。原记录已保留。',
       exportLimit:'超过 48 MiB，未写入文件。请按账号分别导出',
-      exported:'已导出记录',saveError:'导出失败，请选择可写的本地目录',verified:'已验证示例记录导出'}[d.result];
+      exported:'已导出记录',saveError:'导出失败，请选择可写入的本机目录',verified:'已验证示例记录导出'}[d.result];
     if(message)notify(message)
   }
   host.addEventListener('message',e=>receive(e.data));

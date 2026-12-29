@@ -583,7 +583,7 @@ internal sealed partial class LaunchWindow : Window
             {
                 var picker = new Microsoft.Win32.OpenFolderDialog
                 {
-                    Title = $"选择{game.Title}国服正式服目录（含 {game.Exe}）",
+                    Title = $"选择《{game.Title}》安装目录（包含 {game.Exe}）",
                     Multiselect = false, AddToRecent = false, DereferenceLinks = false
                 };
                 if (games.KnownFolder(game) is { } known) picker.InitialDirectory = known;

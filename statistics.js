@@ -139,7 +139,7 @@ function poolHighlights(g,m){
    return button('pool:'+i,body,'costItem',`title="查看${label}明细"`)
  }).join('');
  const toggle=g==='hyg'&&!hygMaterial(state.pool)&&r.cycles.length?button('real','<span class="switch"></span>新物品抽数','real',
-   `role="switch" aria-checked="${state.raw}" title="按当前卡池分别计算获得新物品所用的抽数"`):'';
+   `role="switch" aria-checked="${state.raw}" title="按卡池统计每次获得新物品所用的抽数"`):'';
  return `<div class="sumHead"><h2>${g==='bh3'?'常用补给':'常抽卡池'}</h2>${toggle}</div>
  <div class="costPair"${popular.length===1?' style="grid-template-rows:1fr"':''}>${rows}</div>`
 }
@@ -149,14 +149,14 @@ function spendLine(g,i,r){
  const unit=real?'抽':g==='hyg'?'件':opt.money||opt.tokens[i];
  const heading=g==='hyg'&&!real?(i?'已收集的新家具':'已收集的新服饰'):(label+(real?'平均抽数':'平均花费'));
  const body=`<div class="costIcon">${icon(opt.art[i],23,1.7)}</div>
- <div class="costLabel"><span>${heading}</span><small class="costHint">${r.avg===null?'完整记录不足':r.sum+' 抽 / '+r.cycles.length+' 次'}</small></div>
+ <div class="costLabel"><span>${heading}</span><small class="costHint">${r.avg===null?'记录不足':r.sum+' 抽 / '+r.cycles.length+' 次'}</small></div>
  <strong>${r.avg===null?'—':display+'<small>'+unit+'</small>'}</strong>`;
  return button('pool:'+i,body,'costItem',`title="查看${genres(g)[i]}明细" ${!r.total?'disabled':''}`)
 }
 function overview(m){
  const g=state.record;
  const metrics=overviewMetrics(g,m);
- const desc=window.lacrLedger?.label()??(isExtra(g)?'示例数据 · 来源待接入':state.alt?'部分历史 · 示例数据':'示例数据');
+ const desc=window.lacrLedger?.label()??(isExtra(g)?'仅显示示例数据':state.alt?'示例数据 · 部分记录':'示例数据');
  return `<section class="overview">
  <div class="sumHead"><div><h2>全卡池统计</h2>${glyph('math','info','统计说明','math',18)}</div>
  <span>${desc}</span></div>
@@ -164,7 +164,7 @@ function overview(m){
  </section>
  <section class="costBlock">
  ${hygModern(g,m)||supplyOverview(g,m)?poolHighlights(g,m):`<div class="sumHead"><h2>抽卡总结</h2>
- ${button('real',`<span class="switch"></span>显示真实抽数`,'real',`role="switch" aria-checked="${state.raw}" title="显示获得目标前经历的抽数，包含中途未命中的部分"`)}</div>
+ ${button('real',`<span class="switch"></span>显示真实抽数`,'real',`role="switch" aria-checked="${state.raw}" title="显示每次抽到目标所用的全部抽数"`)}</div>
  <div class="costPair">${spendLine(g,0,m.pools[0])+spendLine(g,1,m.pools[1])}</div>`}
  </section>`
 }
@@ -172,31 +172,31 @@ function mathPanel(){
  const s=state,g=s.record,opt=overviewSetup[g],all=summaryFor(),{pools:[a,b],total}=all;
  const paragraph=(name,body)=>`<div class="explainer"><b>${name}</b><p>${body}</p></div>`;
  const formula=(label,r)=>paragraph(label,r.cycles.length?
-  r.sum+' 抽 ÷ '+r.cycles.length+' 次 = '+mean(r.avg)+' 抽。'+(r.tail?'最后 '+r.tail+' 抽尚未获得目标，不计入平均值。':''):'记录不足，无法计算平均值。');
+  r.sum+' 抽 ÷ '+r.cycles.length+' 次 = '+mean(r.avg)+' 抽。'+(r.tail?'最近 '+r.tail+' 抽还未抽到目标，不计入平均值。':''):'记录不足，无法计算平均值。');
  if(supplyOverview(g,all)){
    const marked=[a,b].map((p,i)=>p.total&&!p.unknownTarget?formula(i?opt.gear:opt.subject,p):'').join('');
    return title('统计说明')+`<p class="sectionNote">${drawName()} · UID ${currentUID()}　本地记录</p>`+
-    group('补给记录',paragraph('抽数和数量','共 '+comma(total)+' 抽。每条记录计一抽，× 后的数字为获得的物品数量，缺失时显示 —。')+
+    group('补给记录',paragraph('抽数和数量','共 '+comma(total)+' 抽。每条记录计一抽，× 后的数字表示获得的物品数量，数量未知时显示 —。')+
      paragraph('目标标记','标记来自原始记录。某类补给缺少标记时，仅列出逐抽结果，不推断稀有度或是否获得目标。'))+
     (marked?group('标记完整的补给',marked):'')
  }
  if(hygModern(g,all)){
    const pools=all.pools.slice(0,5).map((r,i)=>r.total?formula(esc(genres(g)[i]),r):'').join('');
    return title('统计说明')+`<p class="sectionNote">${drawName()} · UID ${currentUID()}　本地记录</p>`+
-    group('统计范围',paragraph('总抽数与间隔','共 '+comma(total)+' 抽，每条记录计一抽。旧版服饰和家具分别统计。最长间隔为连续未抽取的完整天数。')+
+    group('统计范围',paragraph('总抽数与间隔','共 '+comma(total)+' 抽，每条记录计一抽。旧版服饰和家具分别统计。最长间隔按两次抽取之间的完整天数计算。')+
      paragraph('奇造材料','云摇晴空和乌有雨产出小星线，露芽星产出小积木。材料数量不计入抽数，数量缺失时显示 —。'))+
-    (pools?group('新物品平均抽数',paragraph('服饰与家具','各卡池按物品名称去重。重复物品的抽数计入下一件新品。起点未知时，第一段不计入平均值。')+pools):'')
+    (pools?group('新物品平均抽数',paragraph('服饰与家具','各卡池按物品名称去重。抽到重复物品所用的抽数计入下一件新物品。若无法确定从哪一抽开始统计，首次获得新物品所用的抽数不计入平均值。')+pools):'')
  }
  const specials=usesUp(g)?
-  paragraph('小保底不歪与连续结果',opt.main+'中有 '+(a.wins+a.losses)+' 次小保底可判定，其中 '+a.wins+' 次获得当期 UP。大保底不计入连胜或连歪，也不中断连续记录。结果未知时中断。')+
-  paragraph('首发与复刻','在已标记期次的'+opt.subject+'中，首发 '+a.debut+' 次，复刻 '+a.rerun+' 次。包含必得 UP。'):
-  g==='hyg'?paragraph('服饰和家具','按当前记录内的物品名称分别去重。重复获得计入抽数，下次获得新部件时一起计算。两类收集进度独立。'):
-  g==='bh3'?paragraph('分开计算补给','角色按获得 S 级角色计算，装备按获得目标武器计算。不同补给规则独立，其他装备不计入目标武器次数。'):
-  paragraph('不同的颂愿规则','常驻统计四星套装形录，活动统计五星装扮。两类道具的平均花费分开计算。');
+  paragraph('小保底、连 UP 和连歪',opt.main+'中有 '+(a.wins+a.losses)+' 次小保底可以确定结果，其中 '+a.wins+' 次获得当期 UP。大保底不计入连 UP 或连歪，也不会打断连续记录。遇到无法确定的结果时，连续记录中断。')+
+  paragraph('首发与复刻','已确认卡池期次的'+opt.subject+'中，首发 '+a.debut+' 次，复刻 '+a.rerun+' 次，均包含必得 UP。'):
+  g==='hyg'?paragraph('服饰和家具','服饰和家具分别按物品名称去重，收集进度分开统计。抽到重复物品所用的抽数计入下一件新物品。'):
+  g==='bh3'?paragraph('分开计算补给','角色补给统计获得 S 级角色的次数，装备补给只统计获得目标武器的次数。'):
+  paragraph('常驻颂愿与活动颂愿','常驻统计四星套装形录，活动统计五星装扮。两类道具的平均花费分开计算。');
  return title('统计说明')+
  `<p class="sectionNote">${drawName()} · UID ${currentUID()}　${window.lacrLedger?'本地记录':'示例数据'}</p>`+
- group('统计范围',paragraph('总抽数与间隔',(g==='beyond'?'常驻和活动颂愿合计 ':'所有已载入的卡池共 ')+total+' 抽，包含垫抽。最长间隔为两次抽取之间连续未抽取的完整天数。'+(window.lacrLedger?'记录有缺失时，间隔可能偏长。':'缺档时不显示。'))+specials)+
+ group('统计范围',paragraph('总抽数与间隔',(g==='beyond'?'常驻和活动颂愿合计 ':'已加载的卡池共 ')+total+' 抽，包含垫抽。最长间隔按两次抽取之间的完整天数计算。'+(window.lacrLedger?'记录不完整时，间隔可能偏长。':'记录不完整时不显示间隔。'))+specials)+
  group('每次获得目标的平均抽数',formula(opt.subject,a)+formula(opt.gear,b))+
- group('数据说明',(g==='hyg'?'':paragraph('当期 UP 标记','按抽取时的当期名单标记 UP，包含必得结果。无法确认期次时不标记。'+(window.lacrLedger?'期次资料更新至 2026 年 12 月，按北京时间匹配。':'示例名单只用于预览。')))+paragraph('显示真实抽数','从上次获得目标后累计，含中途的非目标结果。缺少起点时排除第一段。'+(opt.rate?'平均花费按未取整的平均抽数乘以 '+opt.rate+' 计算，不代表充值金额。':'同一抽取道具独立计数。'))+
+ group('数据说明',(g==='hyg'?'':paragraph('当期 UP 标记','根据抽取时的卡池名单标记 UP，包括必得 UP。无法确认卡池期次时不标记。'+(window.lacrLedger?'期次资料更新至 2026 年 12 月，按北京时间匹配。':'示例名单只用于预览。')))+paragraph('显示真实抽数','从上次抽到目标后的第一抽开始，直到再次抽到目标。若无法确定起点，首次抽到目标所用的抽数不计入平均值。'+(opt.rate?'平均花费按未取整的平均抽数乘以 '+opt.rate+' 计算，不代表充值金额。':'不同道具的用量分开统计。'))+
  (window.lacrLedger?paragraph('数据范围',window.lacrLedger.scope()):paragraph('示例范围','同批示例记录使用同一日期。'+(isExtra(g)?'仅供预览。':'无法确认的结果显示为 —。'))))
 }

@@ -11,16 +11,22 @@ $ErrorActionPreference='Stop'
 function Get-InstallerFileName([string]$AppName,[string]$VersionName,[string]$Number,[switch]$WithFonts) {
     $parsed=$null
     if ($AppName -ne 'HOYO LACR+.exe' -or
-        $VersionName -cnotmatch '\A(Dev|Beta)\.([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)_([0-9]{8})\z' -or
+        $VersionName -cnotmatch '\A(Dev|Beta)\.([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)_([0-9A-F]{7}|[0-9]{8})\z' -or
         $Matches[2] -cne $Number -or -not [version]::TryParse($Number,[ref]$parsed) -or
         $parsed.ToString(4) -cne $Number -or
         $parsed.Major -gt 65534 -or $parsed.Minor -gt 65534 -or $parsed.Build -gt 65534 -or $parsed.Revision -gt 65534) {
         throw '安装源或版本号不正确'
     }
-    $date=[datetime]::MinValue
-    if (-not [datetime]::TryParseExact($Matches[3],'yyyyMMdd',[Globalization.CultureInfo]::InvariantCulture,
-        [Globalization.DateTimeStyles]::None,[ref]$date)) {throw '安装源日期无效'}
-    if ($Matches[1] -ceq 'Beta') {
+    $edition=$Matches[1]
+    $suffix=$Matches[3]
+    if ($edition -ceq 'Beta' -and $parsed -ge [version]'0.5.0.54') {
+        if ($suffix -cnotmatch '\A[0-9A-F]{7}\z') {throw 'Beta 版本名必须包含源码 SHA-256 的前七位大写字符'}
+    } else {
+        $date=[datetime]::MinValue
+        if (-not [datetime]::TryParseExact($suffix,'yyyyMMdd',[Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None,[ref]$date)) {throw '安装源日期无效'}
+    }
+    if ($edition -ceq 'Beta') {
         if ($parsed -lt [version]'0.5.0.50' -or $parsed.Revision -lt 50 -or $parsed.Revision -gt 99) {
             throw 'Beta 版本从 0.5.0.50 开始，第四段须为 50 至 99。'
         }
@@ -43,6 +49,16 @@ if ($sourceHash -in @(
     'FC9B5479D5E68DE5F08A7F390BE05ECBB5DC4B3DDB6C1C5E1B5B7B040A2DA504'
 )) {throw $hold}
 $installerName=Get-InstallerFileName $app.Name $version $number -WithFonts:$WithFonts
+# The shared-runtime executable stores the WPF Inter resource verbatim. Use
+# the same bytes in the wizard without adding a second font to the package.
+$inter=Get-Item -LiteralPath "$PSScriptRoot\..\assets\InterLatin.ttf"
+if((Get-FileHash -LiteralPath $inter.FullName).Hash -cne 'ABC7174FFE07630BB09E4CAF0F8719680C88F76F9E564BB0DE0784C5F7EE2D47'){throw 'Inter 字体校验失败'}
+$bytes=[Text.Encoding]::GetEncoding(28591)
+$payload=$bytes.GetString([IO.File]::ReadAllBytes($app.FullName))
+$face=$bytes.GetString([IO.File]::ReadAllBytes($inter.FullName))
+$interAt=$payload.IndexOf($face,[StringComparison]::Ordinal)
+if(!$TestInstall -and ($interAt -lt 0 -or $interAt -ne $payload.LastIndexOf($face,[StringComparison]::Ordinal))){throw '请使用含一份 Inter 字体的共享运行时版构建安装包。'}
+$payload=$null
 $build=[IO.Path]::GetFullPath($BuildDirectory)
 $payloadSize=$app.Length
 if($WithFonts){
@@ -86,10 +102,14 @@ $helper=Join-Path $tools 'RuntimeSetup.exe'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc /nologo /optimize+ /target:winexe /platform:x64 /codepage:65001 "/win32icon:$PSScriptRoot\..\desktop\Launcher.ico" "/out:$helper" "$PSScriptRoot\RuntimeSetup.cs" "$PSScriptRoot\..\desktop\DesktopRuntime.cs"
 if($LASTEXITCODE -ne 0){throw '无法生成运行时检测程序'}
+$wizard=Join-Path $tools 'Wizard.exe';$wpf=Join-Path (Split-Path $csc) 'WPF'
+& $csc /nologo /optimize+ /target:winexe /platform:x64 /codepage:65001 "/win32icon:$PSScriptRoot\..\desktop\Launcher.ico" "/out:$wizard" "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" /reference:System.Xaml.dll "/resource:$PSScriptRoot\Wizard.xaml,Wizard.xaml" "/resource:$PSScriptRoot\..\assets\brand.svg,brand.svg" "$PSScriptRoot\Wizard.cs"
+if($LASTEXITCODE -ne 0){throw '无法生成安装向导'}
 $out=[IO.Path]::GetFullPath($OutputDirectory)
 $target=Join-Path $out $installerName
 $params=@('/V2','/INPUTCHARSET','UTF8',"/DAppSource=$($app.FullName)","/DBuildName=$version","/DBuildNumber=$number",
-    "/DSizeKB=$([math]::Ceiling($payloadSize/1024)+256)","/DRuntimeSetup=$helper","/DWebViewSetup=$webview")
+    "/DSizeKB=$([math]::Ceiling($payloadSize/1024)+256)","/DRuntimeSetup=$helper","/DWebViewSetup=$webview","/DWizard=$wizard")
+if($interAt -ge 0){$params+="/DInterAt=$interAt"}
 if($WithFonts){$params+='/DWithFonts'}
 if($TestInstall){
     $target=Join-Path $out 'Installer-QA.exe'

@@ -47,7 +47,7 @@ const gameSwitch = (() => {
       el.dataset.scene=g;
       el.innerHTML='<div class="sceneInk">'+img(backdrop(g),'art',games[g].name)+'<div class="light"></div>'+
         (window.lacrDesktop?'<div class="lockup">'+img(g+'-logo.png','symbol',games[g].name):
-        '<div class="lockup edition">'+img(g+'-theme.webp','themeArt',games[g].name+' · 本期版本'))+'</div></div>';
+        '<div class="lockup edition">'+img(g+'-theme.webp','themeArt',games[g].name+' · 版本主题'))+'</div></div>';
       const images=[...el.querySelectorAll('img')];
       const background=g!==state.g;
       if(background)for(const image of images)image.fetchPriority='low';
@@ -217,7 +217,7 @@ const gameSwitch = (() => {
     let next=0;
     order=ordered([...keys,...ids]).map(k=>keys.includes(k)?keys[next++]:k);
     try {localStorage.setItem(orderKey,JSON.stringify(order))}
-    catch {notify('暂时无法保存排序，本次打开期间有效')}
+    catch {notify('排序未保存，重新打开后将恢复原来的顺序')}
     side();
     if(focus)rail.querySelector('[data-do="pick:'+g+'"]')?.focus({preventScroll:true});
   }

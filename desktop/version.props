@@ -1,12 +1,14 @@
 <Project>
   <PropertyGroup>
     <LacrChannel>Beta</LacrChannel>
-    <LacrNumber>0.5.0.53</LacrNumber>
+    <LacrNumber>0.5.0.54</LacrNumber>
     <LacrDate Condition="'$(LacrDate)'==''">$([System.DateTime]::UtcNow.AddHours(8).ToString('yyyyMMdd'))</LacrDate>
     <Version>$(LacrNumber)</Version>
     <FileVersion>$(LacrNumber)</FileVersion>
     <AssemblyVersion>$(LacrNumber)</AssemblyVersion>
-    <InformationalVersion>$(LacrChannel).$(LacrNumber)_$(LacrDate)</InformationalVersion>
+    <InformationalVersion>$(LacrChannel).$(LacrNumber)</InformationalVersion>
+    <InformationalVersion Condition="'$(LacrChannel)'=='Dev'">Dev.$(LacrNumber)_$(LacrDate)</InformationalVersion>
+    <InformationalVersion Condition="'$(LacrChannel)'=='Beta' and '$(SourceSha256)'!=''">Beta.$(LacrNumber)_$(SourceSha256.Substring(0,7).ToUpperInvariant())</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>

@@ -67,7 +67,7 @@ function header(){
  const s=state;
  const full=window.lacrDesktop?.maximized??!!document.fullscreenElement;
  const back=s.pane==='home'?'':button('page:home',icon('left',17)+'返回游戏','backGame','title="返回'+games[s.g].name+(s.navHistory?.length?'':' · Esc')+'"');
- const extra=window.lacrGames?.headerControl()??button('demo','设计预览','preview','title="体验首次启动、缺少组件等情景"');
+ const extra=window.lacrGames?.headerControl()??button('demo','设计预览','preview','title="预览首次启动、缺少组件等情况"');
  renderNavigation(bar,`<div class="barStart">${button('logo',img('brand.svg','','HOYO LACR+'),'brand','title="启动页"')}${back}</div>
  <div class="tools">${navShortcuts()}${extra?extra+'<span class="sep"></span>':''}${caption('min','&#xE921;','最小化')}${caption('max',full?'&#xE923;':'&#xE922;',full?'还原':window.lacrDesktop?'最大化':'全屏预览')}${caption('closeApp','&#xE8BB;',window.lacrGames?'关闭':'关闭预览')}</div>`);
 }
@@ -77,7 +77,7 @@ function side(){
  const current=navGame();
  renderNavigation(rail,`<div class="gamebar">${gameSwitch.marker(group.indexOf(current))}${group.map(g=>{
  const focus=current===g;
- return button('pick:'+g,gameImg(g)+`<span class="tip">${games[g].name}</span>`,'pick'+(focus?' selected':''),`aria-label="${games[g].name}" aria-description="长按拖动排序，或使用 Alt 加上、下方向键" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-pressed="${focus}"`)
+ return button('pick:'+g,gameImg(g)+`<span class="tip">${games[g].name}</span>`,'pick'+(focus?' selected':''),`aria-label="${games[g].name}" aria-description="长按并拖动即可排序，也可以按住 Alt，再按向上或向下键" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-pressed="${focus}"`)
  }).join('')}${button('library',`<span class="all"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.15" y="2.15" width="8.1" height="8.1" rx="2.55"/><rect x="14.25" y="2.65" width="7.1" height="7.1" rx="2.2"/><rect x="2.65" y="14.25" width="7.1" height="7.1" rx="2.2"/><rect x="13.75" y="13.75" width="8.1" height="8.1" rx="2.55"/></svg></span><span class="tip">全部游戏</span>`,'pick','aria-label="全部游戏"')}</div>
  <div class="divider"></div>${button('account',`<span class="accountFace">${avatar()}<i class="menuIcon">${icon('menu',13,2.4)}</i></span><span class="tip">账号与工具</span>`,'pick account'+(s.pane!=='home'?' active':''),'aria-label="米哈游账号与工具" aria-haspopup="dialog"')}`);
 }
@@ -112,7 +112,7 @@ function render(from){
 function navExporting(){
  if(window.lacrLedger?.saving){notify('正在保存抽卡记录，请稍候');return true}
  if(state.pane!=='screenshots'||!window.lacrShots?.exporting)return false;
- notify('截图导出后即可切换页面');
+ notify('请等截图导出完成后再切换页面');
  return true;
 }
 function changePage(p,g,pointer=false,restore=null){

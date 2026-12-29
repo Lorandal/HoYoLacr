@@ -16,29 +16,34 @@
   })[info.stage];
   function summary(){
     const {stage,version,notes,message}=info;
+    const prefix=notes.match(/^(Beta\.(\d+\.\d+\.\d+\.\d+)_[A-F0-9]{7})\s+/);
+    const full=prefix&&prefix[2]===version?prefix[1]:version;
+    const details=full===version?notes:notes.slice(prefix[0].length);
     const heading={
       idle:'当前版本',checking:'正在检查更新',current:'已是最新版本',available:'发现新版本',
-      fetching:'正在下载更新',ready:'更新已下载',failed:version?'更新未完成':'检查失败'
+      fetching:'正在下载更新',ready:'更新包已下载',failed:version?'更新失败':'检查更新失败'
     }[stage];
     const [command,label]=updateAction();
-    const caption=({install:'正在启动安装…',cancel:'正在取消…',download:'准备下载…',check:'正在检查…'})[pending]||label;
+    const caption=({install:'准备安装…',cancel:'正在取消…',download:'准备下载…',check:'正在检查…'})[pending]||label;
     const action=command?button('appUpdate:'+command,caption,'updateAction '+(command==='cancel'?'secondary':'primary'),
       pending?'disabled':''):'';
     return '<div class="updateHeader"><div role="status" tabindex="-1"><b>'+heading+'</b><small>'+
-      esc(isPackage()?version:installed)+'</small></div>'+action+'</div>'+
+      esc(isPackage()?full:installed)+'</small></div>'+action+'</div>'+
       (stage==='fetching'?'<div class="updateProgress"><progress aria-label="更新下载进度" max="100"></progress><span></span></div>':'')+
       (message?'<p role="status" class="updateMessage'+(stage==='failed'?' error':'')+'">'+esc(message)+'</p>':'')+
-      (isPackage()&&notes?'<div class="updateNotes" role="region" aria-label="更新内容">'+esc(notes)+'</div>':'');
+      (isPackage()&&details?'<div class="updateNotes" role="region" aria-label="更新内容">'+esc(details)+'</div>':'');
   }
   function options(){
     const choices=Object.entries(sources).map(([key,label])=>button('appUpdate:source:'+key,label,'',
       'aria-pressed="'+(key===info.source)+'" '+(switchingLocked()?'disabled':''))).join('');
     const status={waiting:'',fetching:'正在准备…',ready:'已就绪',failed:'准备失败'}[info.resources];
     const retry=!resourcePending&&['failed','waiting'].includes(info.resources);
+    const detail=retry&&info.resources==='failed'&&typeof info.resourceMessage==='string'?info.resourceMessage:'';
     return '<div class="updateLine"><span>更新源</span><div class="updateSources" role="group" aria-label="更新源">'+choices+'</div></div>'+
-      '<div class="updateLine"><span>离线资源</span><small role="status">'+(resourcePending?'正在准备…':status)+'</small>'+
+      '<div class="updateLine"><span>离线资源</span><small role="status" data-resource-status tabindex="-1">'+(resourcePending?'正在准备…':status)+'</small>'+
       (retry?button('appUpdate:resources',status?'重试':'准备资源','textBtn',
-        'aria-label="'+(status?'重新准备':'准备')+'离线资源"'+(pending==='install'?' disabled':'')):'')+'</div>';
+        'aria-label="'+(status?'重新准备':'准备')+'离线资源"'+(detail?' aria-describedby="resourceFailure"':'')+(pending==='install'?' disabled':'')):'')+'</div>'+
+      (detail?'<p id="resourceFailure" class="updateMessage error" role="status">'+esc(detail)+'</p>':'');
   }
   const seenKey='lacr.update.seen.v1';
   let seen='';
@@ -51,7 +56,7 @@
       const dot=face.querySelector('.appUpdateDot');
       if(unread){
         if(!dot)face.insertAdjacentHTML('beforeend','<span class="appUpdateDot" aria-hidden="true"></span>');
-        account.setAttribute('aria-description',info.stage==='ready'?'启动器更新已下载，可在设置中安装':'启动器有新版本，可在设置中查看');
+        account.setAttribute('aria-description',info.stage==='ready'?'启动器更新包已下载，可在设置中安装':'启动器有新版本，可在设置中查看');
       }else{
         dot?.remove();
         account.removeAttribute('aria-description');
@@ -79,7 +84,9 @@
         if(previous?.textContent===notes.textContent)notes.scrollTop=offset;
       }
       if(focus){
-        const target=focus===previous?notes:[...card.querySelectorAll('button:enabled')].find(b=>b.dataset.do===focus.dataset.do);
+        const resourceFocus=keyboard&&focus.matches('[data-resource-status],[data-do="appUpdate:resources"]');
+        const target=resourceFocus?(card.querySelector('[data-do="appUpdate:resources"]:enabled')||card.querySelector('[data-resource-status]')):
+          focus===previous?notes:[...card.querySelectorAll('button:enabled')].find(b=>b.dataset.do===focus.dataset.do);
         // Keep Tab near the update. Never move focus to a new installation
         // action just because a download happened to finish.
         (target||(keyboard?card.querySelector('.updateHeader [role=status]'):null))?.focus({preventScroll:true});
@@ -157,7 +164,7 @@
     else if(pending==='download'){if(['fetching','ready','failed'].includes(d.stage))pending=''}
     else if(!resourceChanged||d.stage!==info.stage||d.message!==info.message)pending='';
     const onlyProgress=wasPreparing===resourcePending&&previous===pending&&
-      ['source','stage','version','notes','message','resources'].every(k=>info[k]===d[k]);
+      ['source','stage','version','notes','message','resources','resourceMessage'].every(k=>info[k]===d[k]);
     info=d;
     paint(onlyProgress);
   });

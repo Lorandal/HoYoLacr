@@ -11,7 +11,7 @@ function toggle(act,label,on,sub='',disable=false,symbol=''){
 const dim=(label,desc,actions='',symbol='info')=>`<div class="modal"><div class="modalIcon">${icon(symbol,28)}</div><h2>${label}</h2><p>${desc}</p>${actions||button('dismiss','知道了','primary full')}</div>`;
 function touchPermission(disabled=false){
  return toggle('injection','允许触屏组件注入 DLL',state.touchEnabled,
-   state.touchEnabled?'关闭后清除各游戏的触屏设置，保留帧率和联启设置。':'有封号风险。授权后需在各游戏中单独开启。',disabled,'warning')
+   state.touchEnabled?'关闭后清除各游戏的触屏设置，保留帧率和联启设置。':'有封号风险。授权后还需为每款游戏单独开启。',disabled,'warning')
 }
 function touchOption(g,disabled=false){
  if(!games[g].touch)return '';
@@ -77,7 +77,7 @@ function options(){
    (s.pathOpen?`<div class="pathDetail"><div>${folders[g]} / ${G.exe}</div><div><span>正式服 · 直接启动</span>${button('locate','修改位置','textBtn')}</div></div>`:''):
    row('locate','游戏位置','未定位','folder');
  const enhanced=can?group('启动增强',
-   (G.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'首次启动会编译着色器。若游戏异常，请关闭此项后重启游戏。'):'')+
+   (G.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'首次启动会编译着色器。如果游戏出现异常，请关闭此项并重启游戏。'):'')+
    (G.fps?toggle('fps','目标 120 帧',s.fps.has(g)&&s.tool,'',!s.tool):'')+
    touchOption(g,!s.tool)+
    (G.mobile?toggle('mobile','移动端按钮',s.mobile.has(g)&&s.tool,'',!s.tool):'')):'';
@@ -136,7 +136,7 @@ function scanPreview(step){
 function roleSelection(){
  const s=state;
  if(!roles.length)return title('选择游戏角色')+'<p class="sectionNote">暂无可选角色。</p>'+button('dismiss','返回','secondary full');
- return title('选择游戏角色')+`<p class="sectionNote">所选正式服角色用于今日动态和米游社签到，不会切换游戏账号。</p>`+
+ return title('选择游戏角色')+`<p class="sectionNote">所选正式服角色将用于今日动态和米游社签到，不会切换游戏账号。</p>`+
  `<div class="card libraryList">${roles.map(({g,nick})=>{
  const flag=s.chosen.has(g);
  return button('chooseRole:'+g,gameImg(g)+`<span class="rText">${games[g].name}<small>${nick} · UID ${uid(g)}</small></span><span class="box">${flag?icon('check',16,2.6):''}</span>`,'row',`role="checkbox" aria-checked="${flag}"`)
@@ -152,7 +152,7 @@ function chooseGame(draw,choices=draw?logGames:recordGames){
 }
 function review(){
  const s=state;
- return title('设计预览')+`<p class="sectionNote">启动、登录、签到和导入导出均为模拟。资讯链接可打开官方原文。</p>`+
+ return title('设计预览')+`<p class="sectionNote">启动游戏、登录、签到和导入导出均为模拟操作。点击资讯链接可查看官方原文。</p>`+
  group('体验流程',row('first','首次启动','','game')+row('scene:missing','尚未定位游戏','','folder')+row('unverified','无法确认正式服','','info')+row('scene:update','需要更新','','out')+row('scene:empty','首次导入抽卡记录','','star')+row('scene:partial','部分角色签到失败','','calendar')+row('scene:guest','未登录米哈游账号','','user')+row('scene:expired','账号登录失效','','user')+row('qrExpired','扫码超时','','reload'))+
  group('模拟状态',toggle('tool','增强组件可用',s.tool)+toggle('launcher','官方启动器已关联',s.launcher)+toggle('syncFail','抽卡记录更新失败',s.syncFail))+
  `<div class="panelFoot">${button('reset',icon('reset',18)+'恢复初始预览','secondary full')}</div>`
@@ -162,13 +162,13 @@ function exchange(isExport){
  const all=isExport&&s.backupAll,hasData=!isExport||all||!s.alt||s.imported.has(g);
  const sw=fmt.map((v,i)=>button('format:'+i,v+icon('check',17),'row uidRow'+(i===selected?' on':''),`aria-pressed="${i===selected}" ${all&&i?'disabled':''}`)).join('');
  const formatNote=all?'UIGF v4.2 不含星布谷地和崩坏3的记录。':
- g==='beyond'?'千星奇域记录单独保存，需用 UIGF v4.2。':
+ g==='beyond'?'千星奇域记录单独保存，请使用 UIGF v4.2。':
  selected===0?'UIGF v4.2 支持多款游戏和多个账号。':
  g==='hkrpg'&&selected>1?'旧版格式不支持部分卡池。':'仅支持当前游戏和账号的记录。';
- const scope=isExport?group('导出范围',toggle('range','备份全部兼容记录',all,all?'包含祈愿、颂愿、跃迁和调频的全部账号。':'仅导出当前 UID 的'+logName()+'记录。')):
- group('本地来源',row('importSource',sources[g],'','folder','只读取副本，不改动原文件。'));
+ const scope=isExport?group('导出范围',toggle('range','备份所有账号的记录',all,all?'仅包含祈愿、颂愿、跃迁和调频记录。':'仅导出当前 UID 的'+logName()+'记录。')):
+ group('导入来源',row('importSource',sources[g],'','folder','仅读取文件副本，不会修改原文件。'));
  return title(isExport?'导出记录':'导入记录')+
- `<p class="sectionNote">${all?'全部兼容记录':drawName()+' · '+(isExport?'UID '+currentUID():'正式服')}</p>`+
+ `<p class="sectionNote">${all?'UIGF v4.2 支持的所有记录':drawName()+' · '+(isExport?'UID '+currentUID():'正式服')}</p>`+
  scope+group(isExport?'文件格式':'选择示例文件格式',sw+(g==='beyond'?button('blocked','旧版格式 <small>无法保存颂愿记录</small>','row uidRow','disabled'):''))+
  `<p class="sectionNote">${formatNote} <a href="https://uigf.org/zh/standards/UIGF.html" target="_blank" rel="noopener noreferrer">格式说明 ↗</a></p>
  <div class="panelFoot">${button(isExport?'exportPreview':'importPreview',!hasData?'当前 UID 暂无记录':isExport?'预览导出':'检查示例文件','primary full',hasData?'':'disabled')}</div>`
@@ -196,7 +196,7 @@ function contents(type){
  case 'first':return `<div class="firstArt">${img('brand.svg','','HOYO LACR+')}<h1>从游戏库开始</h1><p>${detected.length?'已识别 '+detected.length+' 款正式服游戏。':'请选择要预览的游戏。'}稍后可在「全部游戏」中添加。</p></div><div class="firstList">${library(true)}</div>`;
  case 'splash':return `<div class="splash">${img('brand.svg','','HOYO LACR+')}<small>个人使用的第三方启动器　·　与米哈游无关联</small>${glyph('dismiss','close','关闭启动页')}</div>`;
  case 'locate':return dim('定位'+G.name,`请选择正式服游戏目录。<span class="file">${folders[g]} &nbsp; / &nbsp; ${G.exe}</span>示例路径，不读取本机文件。`,pair('dismiss','取消','located','确认目录'),'folder');
- case 'unverified':return dim('无法确认正式服','位置未保存。请在官方启动器中核对安装目录后重选。',pair('dismiss','取消','locate','重新选择'),'info');
+ case 'unverified':return dim('无法确认正式服','未保存游戏位置。请在官方启动器中核对安装目录后重新选择。',pair('dismiss','取消','locate','重新选择'),'info');
  case 'official':return s.launcher?dim('打开官方启动器',`在官方启动器中更新或预下载${G.name}正式服。`,pair('dismiss','取消','handoff','打开'),'out'):dim('未关联官方启动器','请选择米哈游启动器。已安装的游戏仍可直接启动。',pair('dismiss','取消','launcherPath','选择位置'),'folder');
  case 'launcherPath':return dim('关联官方启动器','已找到米哈游启动器。<span class="file">miHoYo Launcher / launcher.exe</span>',pair('dismiss','取消','associated','关联'),'folder');
  case 'running':return dim('游戏正在运行','模拟退出后可再次启动。',pair('dismiss','返回','stopped','模拟退出游戏'),'game');
@@ -211,11 +211,11 @@ function contents(type){
    return `<div class="modal merge">
     <h2>${dupe?'没有新增记录':'确认合并记录'}</h2>
     <p>${drawName()} · UID ${altUID()}<br>${genres(s.record)[0]} · ${f}</p>
-    <div class="mergeList">${line('已有记录',existing)+line('文件记录',sum+1)+line('新增',dupe?0:sum)+line('跳过重复',dupe?sum+1:1)+line('合并后',dupe?existing:sum)}</div>
-    ${dupe?'':'<p>保留本地记录，仅合并新增记录。</p>'}
+    <div class="mergeList">${line('已有记录',existing)+line('文件中的记录',sum+1)+line('新增',dupe?0:sum)+line('跳过重复记录',dupe?sum+1:1)+line('合并后',dupe?existing:sum)}</div>
+    ${dupe?'':'<p>保留本地记录，只导入新记录。</p>'}
     ${dupe?button('dismiss','知道了','primary full'):pair('returnImport','上一步','importDone','确认合并')}</div>`}
- case 'exportPreview':return s.backupAll?dim('确认备份','包含所有本地账号的祈愿、颂愿、跃迁和调频记录。<span class="file">UIGF v4.2　·　JSON</span>导出文件含完整 UID。',pair('dismiss','取消','exportDone','确认备份'),'out'):dim('确认导出',`${drawName()}　·　UID ${currentUID()}<span class="file">${f}　·　JSON</span>${s.record==='hk4e'?'仅含原神祈愿，不含千星奇域颂愿。':'仅含此账号的'+logName()+'记录。'}导出文件含完整 UID。`,pair('dismiss','取消','exportDone','确认导出'),'out');
- case 'syncError':return dim('更新失败','本地记录已保留。请在游戏内打开正式服记录页，等列表加载完再重试。',pair('dismiss','返回','retry','重试'),'reload');
+ case 'exportPreview':return s.backupAll?dim('确认备份','包含所有本地账号的祈愿、颂愿、跃迁和调频记录。<span class="file">UIGF v4.2　·　JSON</span>导出的文件包含完整 UID。',pair('dismiss','取消','exportDone','确认备份'),'out'):dim('确认导出',`${drawName()}　·　UID ${currentUID()}<span class="file">${f}　·　JSON</span>${s.record==='hk4e'?'仅含原神祈愿，不含千星奇域颂愿。':'仅含此账号的'+logName()+'记录。'}导出的文件包含完整 UID。`,pair('dismiss','取消','exportDone','确认导出'),'out');
+ case 'syncError':return dim('更新失败','已保留本地记录。请在正式服游戏内打开抽卡记录，等列表加载完成后重试。',pair('dismiss','返回','retry','重试'),'reload');
  case 'min':return dim('已模拟最小化','游戏状态不变。',button('dismiss','还原窗口','primary full'),'min');
  case 'closeApp':return dim('结束预览','稍后可重新打开预览。',pair('dismiss','取消','end','结束预览'),'game');
  case 'end':return `<div class="splash">${img('brand.svg','','HOYO LACR+')}${button('reopen','重新打开启动器','primary')}</div>`;

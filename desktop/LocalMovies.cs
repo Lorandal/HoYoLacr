@@ -37,14 +37,27 @@ internal sealed class LocalMovies(string root)
 
     internal string? Url(Product game)
     {
-        if(active.TryGetValue(game.Key,out Movie selected))return selected.Url;
-        string file=Setting(game);
-        if(!File.Exists(file)||new FileInfo(file).Length>8192)return null;
-        var value=JsonSerializer.Deserialize<string>(File.ReadAllText(file));
-        var m=Open(value,game);
-        if(m==null)return null;
-        active[game.Key]=m.Value;
-        return m.Value.Url;
+        try
+        {
+            var file=Setting(game);
+            if(File.Exists(file))
+            {
+                using var input=RegisteredInstallations.OpenFile(file,8192);
+                var value=JsonSerializer.Deserialize<string>(input);
+                if(Open(value,game) is {} movie)
+                {
+                    if(active.TryGetValue(game.Key,out var previous) && previous.File==movie.File &&
+                        previous.Bytes==movie.Bytes && previous.Modified==movie.Modified)return previous.Url;
+                    active[game.Key]=movie;
+                    return movie.Url;
+                }
+            }
+        }
+        catch(Exception ex) when(InstallPolicy.SafeFailure(ex)) { }
+        // A moved file or unreadable preference must not block the official wallpaper.
+        // Keep the user's selection on disk so reconnecting the drive can restore it.
+        active.Remove(game.Key);
+        return null;
     }
 
     private static Movie? Open(string? p,Product game)

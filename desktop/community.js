@@ -37,7 +37,7 @@
   let account={logged:false,expired:false,roles:[],remembered:false},input='',chosen=new Set(),tried=false,loading=false,when={sign:0,daily:0};
   let qrState='loading',loginOrigin=null,logoutOrigin=null,manualRoleRead=false;
   let roleReadIssue='';
-  const readCancelled='已取消读取，可重新读取角色';
+  const readCancelled='已取消读取角色';
   const noRoleAccess='暂未获得角色读取权限';
   const roles=()=>account.roles.filter(r=>r.selected);
   const alias=()=>account.user?.name||roles()[0]?.nick||account.roles[0]?.nick||'米哈游账号';
@@ -54,7 +54,7 @@
   function partialDailyNotice(){
     const selected=roles().filter(r=>widgetGame(r.g));
     const onlyDefault=!selected.some(freshRole)&&dailyCards(selected).some(r=>r.defaultWidget&&!r.fromCache);
-    return onlyDefault?'登录完成，仅获取到默认角色小组件':'登录完成，部分角色未能更新';
+    return onlyDefault?'已登录，仅获取到默认角色的小组件数据':'已登录，部分角色数据未更新';
   }
   const upgradeHint='请用米游社 App 扫码授权，基础功能仍可使用。';
   const needsAuthorization=r=>r.selected&&widgetGame(r.g)&&r.noteAction==='authorize'&&
@@ -74,7 +74,7 @@
   const signProgress=()=>known(roles())?signed():'—';
   function signProgressButton(selected){
     const verify=selected.some(r=>r.signAction==='verify'),renew=selected.some(r=>r.signAction==='authorize');
-    const hint=verify?'需验证':renew?'需授权':selected.some(r=>r.status==='error')?'待重查':'';
+    const hint=verify?'需验证':renew?'需授权':selected.some(r=>r.status==='error')?'待刷新':'';
     return button('page:sign','查看进度 '+signProgress()+'/'+selected.length+(hint?' · '+hint:''),
       hint?'whiteBtn signAttention':'whiteBtn');
   }
@@ -113,16 +113,16 @@
     send((connect?'connectForum':'forums')+mask);
   }
   const boardMessage={
-    login:'请用同一米哈游账号登录米游社。',
-    identity:'未能核对通行证账号，请重新读取角色。',
+    login:'请用当前账号登录米游社。',
+    identity:'无法核对通行证账号，请重新读取角色。',
     mismatch:'账号不一致，请用当前通行证账号登录米游社。',
-    challenge:'请在米游社 App 用当前账号完成验证，再返回刷新。',
-    limited:'操作太频繁，请稍后刷新。',
-    unavailable:'版块查询暂不可用，请稍后刷新。',
-    partial:'部分版块的今日进度未确认，请稍后刷新。',
-    forbidden:'米游社拒绝了查询，请在米游社 App 内检查账号后刷新。',
-    network:'查询中断，部分版块的进度未确认。请稍后刷新。',
-    newDay:'日期已变更，请刷新今天的进度。'
+    challenge:'请用当前账号在米游社 App 完成验证，再返回刷新。',
+    limited:'操作频繁，请稍后刷新。',
+    unavailable:'暂时无法查询打卡状态，请稍后刷新。',
+    partial:'部分版块的打卡状态未知，请稍后刷新。',
+    forbidden:'查询被拒绝，请在米游社 App 中检查账号后刷新。',
+    network:'查询中断，部分版块状态未知。请稍后刷新。',
+    newDay:'已过零点，请刷新今日打卡状态。'
   };
   const clock=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
   function userFace(){
@@ -161,7 +161,7 @@
     return retry+'<div class="loginMethods" role="group" aria-label="米哈游账号登录">'+
       button('login',icon('qr',18)+'扫码登录','primary',off())+
       button('loginSms',icon('phone',18)+'手机验证码登录','whiteBtn',off())+
-      '</div><p class="loginHint">扫码支持米游社小组件。短信登录以通行证网页授权为准。</p>';
+      '</div><p class="loginHint">扫码登录支持米游社小组件。短信登录以通行证网页授权为准。</p>';
   }
   function accountAccess(){
     if(ready())return row('manage','米哈游账号','已登录','user','',off());
@@ -187,13 +187,13 @@
     switch(type){
       case 'account':return menu();
       case 'login':return scanCard();
-      case 'logout':return dim('退出米哈游账号','将清除本机启动器的登录状态和角色选择，不影响抽卡记录和游戏登录。',pair(ready()?'manage':'cancelLogout','取消','signOut','退出登录',busy()),'user');
+      case 'logout':return dim('退出米哈游账号','将清除本机启动器里的登录状态和角色选择，不影响抽卡记录和游戏登录。',pair(ready()?'manage':'cancelLogout','取消','signOut','退出登录',busy()),'user');
       case 'manage':return title('米哈游账号')+'<div class="idBlock">'+userFace()+'<div><b>'+esc(alias())+'</b></div></div>'+
         group('角色与服务',row('roles','管理游戏角色',roles().length+' 个','game','用于今日动态和米游社签到。',off())+
           row('refreshRoles','重新读取角色',input==='roles'?'读取中':'','reload','',off())+dailyEntry())+
         group('隐私',toggle('mask','隐藏部分 UID',state.masked))+
         '<div class="panelFoot">'+button('logout','退出登录','secondary full',off())+'</div>';
-      case 'forums':return title('选择社区版块')+'<div class="boardTools"><span>仅提醒所选版块的今日打卡状态</span>'+
+      case 'forums':return title('选择社区版块')+'<div class="boardTools"><span>只提醒所选版块的打卡状态</span>'+
         button('allBoards',picked.size===boardList().length?'取消全选':'全选','textBtn')+'</div>'+
         '<div class="card libraryList">'+boardList().map(b=>
           button('chooseBoard:'+b.key,gameImg(b.key)+'<span class="rText">'+esc(b.title)+'</span>'+
@@ -500,24 +500,24 @@
     if(faceChanged)syncFace();
     if(data.result==='busy'||data.result==='progress'&&authInput(last))return;
     if(authInput(last)&&!data.busy&&panel==='login')hide();
-    const message=roleFailure||({loginTimeout:'读取角色超时，请检查网络后重试',network:'未能连接米游社，请稍后重试',challenge:'请先在米游社完成验证，再回来刷新',
-      signLimited:'请求过于频繁，本次签到操作已停止，请稍后重查',
-      signForbidden:'米游社拒绝了签到请求，请在米游社确认后重查',
-      signAccess:'签到授权不可用，请在签到页更新授权',
+    const message=roleFailure||({loginTimeout:'读取角色超时，请检查网络后重试',network:'未能连接米游社，请稍后重试',challenge:'请在米游社完成验证，再返回刷新',
+      signLimited:'操作频繁，已停止签到。请稍后刷新状态',
+      signForbidden:'签到请求被拒绝，请在米游社确认后刷新状态',
+      signAccess:'签到授权失效，请在签到页更新',
       cancelled:authInput(last)||last==='connectDaily'||last==='renewAccount'?'已取消登录':'已取消操作',
       accountRenewed:'登录授权已更新',accountSmsCancelled:'已取消手机验证码登录',
       accountSmsUnavailable:'无法打开米哈游通行证登录页，请稍后重试',
-      dailyConnected:'登录授权已更新',dailyCancelled:'已取消更新登录授权',
-      dailySessionExpired:ready()?'便笺授权不可用，账号仍已登录':'便笺授权不可用，请重新登录',dailyLimited:'请求过于频繁，已停止本次登录',
-      dailyNoData:'已登录，未获取到新便笺',dailySomeData:data.result==='dailySomeData'&&partialDailyNotice(),
+      dailyConnected:'登录授权已更新',dailyCancelled:'已取消更新授权',
+      dailySessionExpired:ready()?'登录仍有效，请更新便笺授权':'便笺授权不可用，请重新登录',dailyLimited:'登录过于频繁，请稍后再试',
+      dailyNoData:'已登录，未获取到最新便笺',dailySomeData:data.result==='dailySomeData'&&partialDailyNotice(),
       dailyChallenge:'请在米游社 App 完成验证，再返回刷新',
       dailyMismatch:'账号不一致，请用当前账号重新扫码',dailyUnavailable:'无法更新登录授权，请稍后重试',
-      empty:account.partial?'部分角色未能读取，请稍后重试':'没有找到已绑定的国服正式服角色',
+      empty:account.partial?'部分角色未能读取，请稍后重试':'未找到已绑定的国服正式服角色',
       roleAccess:roleReadIssue||noRoleAccess,roleReadCancelled:readCancelled,
       expired:account.expired?'上次登录已失效，请重新登录':'未能确认角色读取权限，请重新读取角色',
-      selected:state.pane==='sign'?'':'已保存角色选择',selectedTemporary:'本次选择已生效，完整读取角色后再保存',
-      unselected:last==='connectDaily'?'请先选择原神、星穹铁道或绝区零的角色':'请先选择要操作的角色',
-      out:'已退出登录',outIncomplete:'已退出登录，部分本机登录信息未清除',guest:'请先登录米哈游账号'})[data.result];
+      selected:state.pane==='sign'?'':'已保存角色选择',selectedTemporary:'选择已生效，读完全部角色后才能保存',
+      unselected:last==='connectDaily'?'请先选择原神、星穹铁道或绝区零的角色':'请先选择角色',
+      out:'已退出登录',outIncomplete:'已退出登录，本机部分登录信息未清除',guest:'请先登录米哈游账号'})[data.result];
     loading=true;
     if(data.result==='ready'||data.result==='empty')when={sign:0,daily:0,boards:0};
     if(data.result==='ready'){
@@ -538,7 +538,7 @@
         ['ready','selected','accountRenewed','dailyConnected','dailySomeData','dailyNoData'].includes(data.result));
     const loginWarning=data.rememberFailed&&!data.busy&&ready()&&(authInput(last)||last==='connectDaily'||last==='renewAccount');
     if(saveWarning||loginWarning){
-      const warnings=[saveWarning?'角色可用，未能在本机保存选择':'',loginWarning?'未能在本机保存登录状态':''];
+      const warnings=[saveWarning?'角色仍可使用，本次选择未保存':'',loginWarning?'本机未能保存登录状态':''];
       if(data.result==='dailySomeData'||data.result==='dailyNoData')warnings.unshift(message);
       notify(warnings.filter(Boolean).join('。'));
     }else if(message&&(last!=='roles'||manualReply||panel||['sign','daily'].includes(state.pane)))notify(message);
@@ -563,7 +563,7 @@
   function guest(mark){
     const loading=busy();
     if(ready()&&account.roles.length&&!roles().length)
-      return '<div class="signPage">'+empty(mark,'尚未选择角色','请选择要显示在今日动态和签到中的角色。','roles','选择角色')+roleNotice()+'</div>';
+      return '<div class="signPage">'+empty(mark,'尚未选择角色','所选角色用于今日动态和签到。','roles','选择角色')+roleNotice()+'</div>';
     const retry=ready()||canResume();
     const label=!ready()||loading?guestHeading():account.partial?'部分角色未能读取':'未找到正式服角色';
     const note=loading&&authInput(input)?'请在登录窗口完成验证。':!loading&&roleReadIssue?'请重试或切换登录方式。':
@@ -582,7 +582,7 @@
       const ok=r.status==='done',ing=r.status==='loading',pending=r.status==='pending';
       const user=esc(r.nick)+' · '+esc(r.region)+'　'+maskId(r.uid);
       const verify=!ok&&!ing&&r.signAction==='verify',authorize=!ok&&!ing&&r.signAction==='authorize';
-      const label=ok?icon('check',17)+'已签到':ing?'处理中':verify?'验证后重查':authorize?'更新授权':pending?'签到':'重查状态';
+      const label=ok?icon('check',17)+'已签到':ing?'处理中':verify?'验证后刷新':authorize?'更新授权':pending?'签到':'刷新状态';
       const action=authorize?'renewAccount':(!verify&&(pending||ok)?'sign:':'readSign:')+r.index;
       const path=verify?'<p class="roleHelp">米游社 App → '+esc(games[r.g].name)+' → 游戏签到，按提示完成验证。</p>':
         authorize?'<p class="roleHelp">'+upgradeHint+'</p>':'';
@@ -616,14 +616,14 @@
       empty('game','尚未选择角色','请选择要签到的游戏角色。','roles','选择角色'):
       empty('game',account.partial?'部分角色未能读取':'暂无正式服角色','仍可查看社区打卡状态。','resumeRoles','重新读取');
     return `<div class="signPage signHub"><div class="signIntro"><div>${userFace()}<div><h1>米游社签到</h1>${button('manage','<span>'+esc(alias())+'</span>'+icon('down',14),'who','title="管理账号"')}</div></div>
-      <div class="serviceActs">${n?button('roles','管理角色','whiteBtn',off()):''}${button('readSigns',icon('reload',17)+(input==='read'?'重查中…':'重查签到状态'),'whiteBtn',busy()||!n?'disabled':'')}</div></div>${roleNotice()}
+      <div class="serviceActs">${n?button('roles','管理角色','whiteBtn',off()):''}${button('readSigns',icon('reload',17)+(input==='read'?'刷新中…':'刷新签到状态'),'whiteBtn',busy()||!n?'disabled':'')}</div></div>${roleNotice()}
       <div class="checkBody">
         <section class="roleList">${heading('游戏签到',known(roles())?done:null,n,signActions)}
           <div class="checkRows roleRows">${list||missing}</div></section>
         <section class="roleList forumList">${heading('社区打卡',known(items)?count:null,items.length,'<div class="forumActions">'+button('forums',icon('tune',19),'glyph','aria-label="选择社区版块" title="选择社区版块" '+off())+forumAction+'</div>')}
           ${note?'<p class="boardNotice" role="status">'+note+'</p>':''}
-          <div class="checkRows boardRows">${items.map(entry).join('')||'<p class="boardEmpty">已关闭社区提醒，可在右上角重新选择版块。</p>'}</div></section>
-      </div><div class="foot">${icon('info',16)}重查状态不会提交签到。点击「未打卡」前往米游社，返回时自动复查已选版块。</div></div>`;
+          <div class="checkRows boardRows">${items.map(entry).join('')||'<p class="boardEmpty">社区提醒已关闭。可在右上角重新选择版块。</p>'}</div></section>
+      </div><div class="foot">${icon('info',16)}刷新状态不会提交签到。点击「未打卡」前往米游社，返回后自动刷新所选版块。</div></div>`;
   }
 
   // img() maps desktop WebP files to the active home poster. Daily cards have
@@ -707,13 +707,13 @@
     const failed=cards.filter(r=>r.noteError).length,cached=cards.filter(r=>r.fromCache).length;
     const fallback=cards.some(r=>r.defaultWidget&&!r.fromCache);
     const summary=input==='connectDaily'?'正在更新登录授权…':input.startsWith('daily')?'正在读取…':
-      fallback&&failed?(selected.some(freshRole)?'部分角色未更新 · 含默认角色小组件':'仅获取到默认角色小组件'):
+      fallback&&failed?(selected.some(freshRole)?'部分角色未更新，含默认角色的小组件数据':'仅有默认角色的小组件数据'):
       failed===cards.length?'本次未获取到新数据':failed?'部分角色未能更新':
-      cached===cards.length?'显示上次更新的数据':cached?'部分角色显示上次数据':
+      cached===cards.length?'显示上次更新的数据':cached?'部分角色仍显示上次的数据':
       cards.some(r=>partialNote(r.note))?'部分数据未能更新':!latest?'米游社实时便笺':
-      cards.some(r=>r.defaultWidget)?'含默认角色的米游社小组件':
+      cards.some(r=>r.defaultWidget)?'含默认角色的小组件数据':
       selected.some(needsRead)?'部分角色尚未读取':
-      (selected.some(r=>r.note?.widget)?'含实时小组件 · ':'最近更新于 ')+clock(latest);
+      (selected.some(r=>r.note?.widget)?'含实时小组件数据 · ':'最近更新于 ')+clock(latest);
     const unverified=account.dailyAuth==='unavailable'&&selected.some(r=>widgetGame(r.g)&&r.noteError);
     return `<div class="dailyPage"><div class="pageHead"><div><div class="dailyHeading"><h1>今日动态</h1>${button('roles','管理角色'+icon('right',14),'textBtn',off())}</div><div class="subhead" role="status">${summary}</div></div>
      <div class="dailyActions">${button('reloadDaily',icon('reload',18)+'刷新','whiteBtn',off())+
@@ -722,7 +722,7 @@
          'primary',busy()||signed()===selected.length?'disabled':'')}</div></div>${roleNotice(unverified)}
      <div class="dailyGrid">${cards.map(r=>{
        const content=dailyContent(r);
-       const pending=dailyTarget(r)?(r.g==='hyg'?'正在读取角色基础资料…':'正在读取实时便笺…'):'尚未读取，请点击刷新';
+       const pending=dailyTarget(r)?(r.g==='hyg'?'正在读取角色基础资料…':'正在读取实时便笺…'):'尚未读取，请点「刷新」';
        const identity=r.defaultWidget?'米游社小组件 · 默认角色':
          '<bdi dir="auto">'+esc(r.nick)+'</bdi><bdi dir="ltr">'+esc(maskId(r.uid))+'</bdi>';
        const retry=r.defaultWidget?'重新读取'+games[r.g].name+'动态':'刷新'+games[r.g].name+'，'+r.nick+'的今日动态';
@@ -731,7 +731,7 @@
        return `<article class="note ${r.g}${r.defaultWidget?' defaultWidget':''}"><div class="noteImg">${dailyCover(r.g)}${refreshRole}<div class="noteName"><b>${games[r.g].name}</b><span class="noteIdentity">${identity}</span></div></div>
         ${content}${r.noteError||!content?dailyStatus(r.noteError||pending,r):''}
         <div class="noteBottom">${button('events:'+r.g,'查看活动'+icon('right',14),'textBtn')+
-          button('playGame:'+r.g,esc(window.lacrGames.playLabel?.(r.g)||'去启动')+icon('arrow',16),'textBtn',window.lacrGames.playAttributes?.(r.g)??(window.lacrGames.playDisabled?.(r.g)?'disabled':''))}</div></article>`
+          button('playGame:'+r.g,esc(window.lacrGames.playLabel?.(r.g)||'启动游戏')+icon('arrow',16),'textBtn',window.lacrGames.playAttributes?.(r.g)??(window.lacrGames.playDisabled?.(r.g)?'disabled':''))}</div></article>`
      }).join('')}</div></div>`;
   }
   host.addEventListener('message',e=>receive(e.data));

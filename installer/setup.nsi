@@ -9,7 +9,7 @@ RequestExecutionLevel user
 !endif
 SetDatablockOptimize on
 AllowSkipFiles off
-!include "MUI2.nsh"
+!include "WinMessages.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
@@ -19,9 +19,6 @@ AllowSkipFiles off
 !define Product "HOYO LACR+"
 !define AppFile "${Product}.exe"
 !define RemoveFile "卸载 HOYO LACR+.exe"
-!define MUI_ICON "..\desktop\Launcher.ico"
-!define MUI_UNICON "..\desktop\Launcher.ico"
-!define MUI_ABORTWARNING
 Name "${Product}"
 OutFile "${Target}"
 VIProductVersion "${BuildNumber}"
@@ -50,27 +47,127 @@ VIAddVersionKey "LegalCopyright" "HOYO LACR+"
 !endif
 
 !ifdef WithFonts
-  !define FontNote "本版内置 MiSans 字库，无需另行下载。许可见 Fonts\MiSans.LICENSE.txt。"
+  !define Edition "fonts"
 !else
-  !define FontNote "首次打开时按需从小米官网下载 MiSans 字库（约 26 MB）。许可见「关于启动器」。"
+  !define Edition "standard"
 !endif
-!define MUI_DIRECTORYPAGE_TEXT_TOP "仅为当前用户安装。缺少 .NET 10 或 WebView2 时，经你同意后从微软下载。$\r$\n${FontNote}使用字体须遵守《MiSans 字体知识产权许可协议》。"
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDuringUpdate
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
-!insertmacro MUI_PAGE_DIRECTORY
-!insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${AppFile}"
-!define MUI_FINISHPAGE_RUN_FUNCTION LaunchInstalled
-!define MUI_FINISHPAGE_RUN_TEXT "打开 HOYO LACR+"
-!define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "创建桌面快捷方式"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION DesktopLink
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDuringUpdate
-!insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "将移除 HOYO LACR+ 和本次安装创建的快捷方式。设置、账号资料、抽卡记录和游戏文件均会保留。"
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "SimpChinese"
+; WPF owns the interactive pages. The NSIS worker remains the sole writer
+; of installed files, registry entries and shortcuts.
+Icon "..\desktop\Launcher.ico"
+UninstallIcon "..\desktop\Launcher.ico"
+LoadLanguageFile "${NSISDIR}\Contrib\Language files\SimpChinese.nlf"
+AutoCloseWindow true
+
+Var WizardProcess
+Var WizardPid
+Var WizardMode
+Var WizardChoice
+Var WizardFile
+
+!ifndef InterAt
+  !ifdef TestInstall
+    !define InterAt -1
+  !else
+    !error "Missing Inter resource location"
+  !endif
+!endif
+
+!macro Stage Name
+  ${If} $WizardProcess != ""
+    FileOpen $WizardFile "$PLUGINSDIR\stage" w
+    FileWriteUTF16LE $WizardFile "${Name}"
+    FileClose $WizardFile
+    ClearErrors
+  ${EndIf}
+!macroend
+
+!macro WizardFunctions Prefix
+Function ${Prefix}StartWizard
+  IfSilent done
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=Wizard.exe" "${Wizard}"
+  !if "${Prefix}" == ""
+    ; The installer reuses these same NSIS blocks in InstallFiles / InstallFonts.
+    ; The uninstaller reads verified bytes from the installed copy instead.
+    !if ${InterAt} >= 0
+      File "/oname=font-source.bin" "${AppSource}"
+    !else
+      File "/oname=InterLatin.ttf" "..\assets\InterLatin.ttf"
+    !endif
+    !ifdef WithFonts
+      SetCompress off
+      File "/oname=MiSansVF.ttf" "..\assets\MiSansVF.ttf"
+      File "/oname=MiSansL3.otf" "..\assets\MiSansL3.otf"
+      SetCompress auto
+    !endif
+  !endif
+  ClearErrors
+  FileOpen $WizardFile "$PLUGINSDIR\initial" w
+  FileWriteUTF16LE $WizardFile "$INSTDIR"
+  FileClose $WizardFile
+  IfErrors problem
+  ; NSIS 3.13 x86 Unicode worker, including on 64-bit Windows. Keep the
+  ; process handle so cancellation and unexpected UI exits never imply consent.
+  System::Call 'kernel32::GetCurrentProcessId()i.r3'
+  System::Alloc 68
+  Pop $0
+  System::Call '*$0(i 68)'
+  System::Alloc 16
+  Pop $1
+  System::Call 'kernel32::CreateProcessW(w "$PLUGINSDIR\Wizard.exe",w "Wizard.exe $3 $WizardMode ${Edition} ${BuildName} ${SizeKB} ${InterAt}",p 0,p 0,i 0,i 0,p 0,w "$PLUGINSDIR",p r0,p r1)i.r2'
+  System::Free $0
+  System::Call '*$1(p .r0,p .r3,i .r4)'
+  System::Free $1
+  StrCmp $2 1 0 problem
+  StrCpy $WizardProcess $0
+  StrCpy $WizardPid $4
+  System::Call 'kernel32::CloseHandle(p r3)'
+  wait:
+    System::Call 'kernel32::WaitForSingleObject(p $WizardProcess,i 75)i.r0'
+    StrCmp $0 258 polling
+    Call ${Prefix}CloseWizard
+    StrCmp $WizardChoice 0 cancel problem
+  polling:
+    IfFileExists "$PLUGINSDIR\selected" 0 wait
+    ClearErrors
+    FileOpen $WizardFile "$PLUGINSDIR\selected" r
+    FileReadUTF16LE $WizardFile $0
+    FileClose $WizardFile
+    IfErrors problem
+    StrCmp $0 "" problem
+    ; A manual upgrade and a removal must keep the registered path, even
+    ; if the directory displayed by the UI was altered.
+    StrCmp $WizardMode "install" 0 accepted
+    StrCpy $INSTDIR "$0"
+  accepted:
+    ; Suppress only the built-in pages. Restore interactive prompts in
+    ; the section. Explicit /S never starts the wizard.
+    SetSilent silent
+    Goto done
+  cancel:
+    SetErrorLevel 1
+    Abort
+  problem:
+    MessageBox MB_OK|MB_ICONSTOP "安装向导未能正常运行。请检查临时目录权限后重试。"
+    SetErrorLevel 17
+    Abort
+  done:
+FunctionEnd
+
+Function ${Prefix}CloseWizard
+  StrCpy $WizardChoice 0
+  ${If} $WizardProcess != ""
+    System::Call 'kernel32::WaitForSingleObject(p $WizardProcess,i -1)i.r0'
+    System::Call 'kernel32::GetExitCodeProcess(p $WizardProcess,*i .r0)'
+    StrCpy $WizardChoice $0
+    System::Call 'kernel32::CloseHandle(p $WizardProcess)'
+    StrCpy $WizardProcess ""
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro WizardFunctions ""
+!insertmacro WizardFunctions "un."
 
 Var Previous
 Var Orphan
@@ -176,7 +273,24 @@ Function CheckUpdateTarget
   IntOp $0 $0 & 0x410
   StrCmp $0 0 0 done
   ReadRegStr $0 HKCU "${Key}" "DisplayVersion"
-  StrCpy $0 $0 -9
+  ; Older Beta and Dev builds used a date. New Beta builds carry seven
+  ; uppercase hexadecimal characters from the source snapshot instead.
+  StrCpy $1 $0 1 -8
+  ${If} $1 == "_"
+    StrCpy $2 $0 "" -7
+    System::Call 'shlwapi::StrSpnW(w r2,w "0123456789ABCDEF")i.r1'
+    StrCmp $1 7 0 done
+    StrCpy $0 $0 -8
+    StrCpy $1 $0 5
+    StrCmpS $1 "Beta." 0 done
+  ${Else}
+    StrCpy $1 $0 1 -9
+    StrCmp $1 "_" 0 done
+    StrCpy $2 $0 "" -8
+    System::Call 'shlwapi::StrSpnW(w r2,w "0123456789")i.r1'
+    StrCmp $1 8 0 done
+    StrCpy $0 $0 -9
+  ${EndIf}
   StrCmp $0 "Dev.0.3.0.14" done
   ${GetFileVersion} "$Previous\${AppFile}" $1
   StrCmp $1 "" done
@@ -186,12 +300,6 @@ Function CheckUpdateTarget
   StrCmp $0 1 0 done
   StrCpy $AutoUpdate 1
   done:
-FunctionEnd
-
-Function SkipDuringUpdate
-  ${If} $AutoUpdate == 1
-    Abort
-  ${EndIf}
 FunctionEnd
 
 Function .onInit
@@ -216,12 +324,23 @@ Function .onInit
   ${If} $UpdateRequested != 1
     !insertmacro CheckApp
   ${EndIf}
+  ${If} $AutoUpdate == 1
+    StrCpy $WizardMode "auto"
+  ${Else}
+    StrCpy $WizardMode "install"
+    ${If} $Previous != ""
+      StrCpy $WizardMode "upgrade"
+    ${EndIf}
+  ${EndIf}
+  Call StartWizard
 FunctionEnd
 
 Function un.onInit
   SetShellVarContext current
   SetRegView 64
   !insertmacro CheckApp
+  StrCpy $WizardMode "remove"
+  Call un.StartWizard
 FunctionEnd
 
 Function LaunchInstalled
@@ -298,7 +417,7 @@ Function Requirements
   ClearErrors
   StrCpy $0 4
   IfSilent silent
-  ExecWait '"$PLUGINSDIR\RuntimeSetup.exe" --install' $0
+  ExecWait '"$PLUGINSDIR\RuntimeSetup.exe" --install $WizardPid' $0
   Goto result
   silent:
   ExecWait '"$PLUGINSDIR\RuntimeSetup.exe" --check' $0
@@ -313,6 +432,8 @@ Function Requirements
     Abort
   ${EndIf}
   ${If} $0 == 5
+    !insertmacro Stage "cancelled"
+    Call CloseWizard
     SetErrorLevel 5
     Abort "已取消安装所需的运行时。"
   ${EndIf}
@@ -544,7 +665,18 @@ Function ClearStaging
   ${EndIf}
 FunctionEnd
 
+Function un.onUninstFailed
+  ${If} $ScopedInstall != $INSTDIR
+    !insertmacro Stage "wrong-location"
+  ${Else}
+    !insertmacro Stage "failed"
+  ${EndIf}
+  Call un.CloseWizard
+FunctionEnd
+
 Function .onInstFailed
+  !insertmacro Stage "failed"
+  Call CloseWizard
   Call ClearStaging
   !ifdef WithFonts
     ; A cancelled repair must leave any previously installed originals intact.
@@ -622,22 +754,30 @@ Function InstallFiles
 FunctionEnd
 
 Section
+  ${If} $WizardProcess != ""
+    SetSilent normal
+  ${EndIf}
   ; The launcher payload is extracted in a function outside this section.
   AddSize ${SizeKB}
   SetRegView 64
   Call CheckDirectory
   ${If} $UpdateRequested == 1
     DetailPrint "正在等待 HOYO LACR+ 退出…"
+    !insertmacro Stage "wait"
     !insertmacro CheckApp
   ${EndIf}
+  !insertmacro Stage "check"
   Call Requirements
   !insertmacro CheckApp
   Call CheckDirectory
   Call RecheckUpdate
   !ifdef WithFonts
+    !insertmacro Stage "fonts"
     Call InstallFonts
   !endif
+  !insertmacro Stage "files"
   Call InstallFiles
+  !insertmacro Stage "links"
   register:
   ClearErrors
   WriteRegStr HKCU "${Key}" "DisplayName" "${Product}"
@@ -680,12 +820,28 @@ Section
   IfSilent 0 +2
     Call DesktopLink
   StrCpy $Installed 1
-  ${If} $AutoUpdate == 1
-    SetAutoClose true
+  ${If} $WizardProcess != ""
+    !insertmacro Stage "done"
+    Call CloseWizard
+    ${If} $AutoUpdate == 1
+      StrCpy $WizardChoice 0
+    ${EndIf}
+    ${If} $WizardChoice == 12
+    ${OrIf} $WizardChoice == 13
+      Call DesktopLink
+    ${EndIf}
+    ${If} $WizardChoice == 11
+    ${OrIf} $WizardChoice == 13
+      Call LaunchInstalled
+    ${EndIf}
   ${EndIf}
 SectionEnd
 
 Section "Uninstall"
+  ${If} $WizardProcess != ""
+    SetSilent normal
+  ${EndIf}
+  !insertmacro Stage "files"
   ReadRegStr $ScopedInstall HKCU "${Key}" "InstallLocation"
   ${If} $ScopedInstall != $INSTDIR
     SetErrorLevel 14
@@ -706,6 +862,7 @@ Section "Uninstall"
     MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "无法移除启动器。请关闭占用文件的程序或检查目录权限，再点击「重试」。" /SD IDCANCEL IDRETRY +2
     Abort "未能移除程序文件，已停止卸载。"
   ${Loop}
+  !insertmacro Stage "links"
   ReadRegDWORD $0 HKCU "${Key}" "MenuLink"
   ${If} $0 == 1
     Delete "${Programs}\${Product}.lnk"
@@ -724,4 +881,6 @@ Section "Uninstall"
   DeleteRegKey HKCU "${Key}"
   Delete "$INSTDIR\${RemoveFile}"
   RMDir "$INSTDIR"
+  !insertmacro Stage "done"
+  Call un.CloseWizard
 SectionEnd

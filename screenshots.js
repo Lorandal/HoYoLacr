@@ -54,12 +54,12 @@
     const locate=album?.state==='uninstalled'&&!album.custom&&!state.available.has(game);
     const [label,note]=({
       preview:['请在桌面版查看截图','预览版不读取本机图片。'],
-      empty:['还没有游戏截图','在游戏内拍照保存后，点击「刷新」。'],
+      empty:['还没有游戏截图','在游戏内保存截图后，点击「刷新」。'],
       missing:album?.custom?['原截图文件夹不存在','请选择其他文件夹，或恢复自动识别。']:
         ['未找到截图文件夹','在游戏内保存截图后，点击「刷新」。'],
       uninstalled:locate?['未找到'+games[game].name+'正式服','也可直接选择截图文件夹。']:
-        ['无法确认游戏位置',state.update.has(game)?'请在米哈游启动器中更新游戏，或手动选择文件夹。':'请重新识别游戏，或手动选择文件夹。'],
-      denied:['无法读取截图文件夹','请检查文件夹权限，再点「刷新」。'],
+        ['无法确认游戏位置',state.update.has(game)?'请在米哈游启动器中更新游戏，或直接选择截图文件夹。':'请选择截图文件夹，或在「启动设置」中更改游戏位置。'],
+      denied:['无法读取截图文件夹','请检查文件夹的读取权限，再点击「刷新」。'],
       error:['截图加载失败','点击「刷新」重试。']
     })[album?.state]||['正在读取截图',''];
     return '<div class="shotEmpty" role="status"><div class="shotArt">'+mark('photo',46)+'</div><h2>'+label+'</h2><p>'+note+'</p>'+
@@ -201,7 +201,7 @@
   function photoBody(item){
     return '<img src="'+source(item,true)+'" alt="'+esc(item.name)+'" draggable="false">'+
       '<span class="shotLoading" role="status">正在读取原图…</span>'+
-      '<span class="shotBroken">无法打开原图，请返回刷新。</span>';
+      '<span class="shotBroken">无法打开原图，请返回截图列表，点击「刷新」。</span>';
   }
   function preview(){
     const item=current();
@@ -282,7 +282,7 @@
     if(key===game&&active()&&album?.state==='uninstalled'&&!album.custom)request('scan');
   }
   function exportBusy(){
-    notify('截图导出完成后才能关闭启动器');
+    notify('正在导出截图，请稍后再关闭启动器');
     return true;
   }
   function exportResult(op,m){
@@ -297,7 +297,7 @@
       for(const i of m.retry)selected.add(op.ids[i]);
       selecting=retrying=true;
       repaintSelection();
-      notify('已导出 '+m.count+' 张，剩余 '+selected.size+' 张可重试');
+      notify('已导出 '+m.count+' 张，'+selected.size+' 张失败，请点击「重试导出」');
       return;
     }
     notify('导出失败，请检查原图和目标文件夹');
@@ -331,7 +331,7 @@
       scroller.scrollTop=rows[lookup[nextTop]].top+offset;
       scroll=scroller.scrollTop;paint();
     }
-    if(valid&&oldCount>selected.size)notify('截图已变更或移出列表，已取消选择 '+(oldCount-selected.size)+' 张');
+    if(valid&&oldCount>selected.size)notify('有 '+(oldCount-selected.size)+' 张截图已更改或移出列表，已取消选中');
   }
   function receive(m){
     if(!active()||!pending||m?.game!==game)return;

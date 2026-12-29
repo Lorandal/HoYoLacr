@@ -27,13 +27,13 @@
  }
  function status(){
    if(pending)return feed?.items.length?'正在刷新':'正在获取兑换码';
-   if(!feed)return '桌面版提供兑换码';
+   if(!feed)return '仅限桌面版';
    const time=feed.updated?china(feed.updated):'';
    switch(feed.status){
     case 'cached':return time?'缓存 · '+time:'内置列表';
     case 'offline':return feed.items.length?'离线 · '+(time?'上次更新 '+time:'内置列表'):'当前离线';
-    case 'partial':return '部分数据未更新'+(time?' · '+time:'');
-    case 'error':return '刷新失败'+(feed.items.length?'，显示上次结果':'');
+    case 'partial':return '部分兑换码未更新'+(time?' · '+time:'');
+    case 'error':return '刷新失败'+(feed.items.length?'，仍显示上次的兑换码':'');
     default:return time?'更新于 '+time:'内置列表';
    }
  }
@@ -163,7 +163,7 @@
    const label=active==='done'?'已复制':active==='writing'?'复制中':'复制';
    return '<div class="giftLine'+(expired?' expired':'')+'"><div class="giftMain"><b class="giftCode">'+
      (active==='failed'?esc(row.code):display)+'</b>'+
-     (active==='failed'?'<p class="giftHelp" role="alert">复制失败，请按 Ctrl+C 复制。</p>':'')+
+     (active==='failed'?'<p class="giftHelp" role="alert">自动复制失败，请按 Ctrl+C 手动复制。</p>':'')+
      (row.reward?'<p>'+esc(row.reward)+'</p>':'')+'</div>'+
      button('giftCopy:'+row.id,label,'giftCopy'+(active==='done'?' copied':''),'aria-label="'+label+' '+display+'"'+(expired?' disabled':''))+
      '<div class="giftMeta"><span'+(near(row,now)?' class="ending"':'')+'>'+(expired?'已过期 · ':'')+deadline(row)+'</span></div></div>';
@@ -172,8 +172,8 @@
    const rows=visible(now);
    if(rows.length)return '<div class="card giftList">'+rows.map(row=>line(row,now)).join('')+'</div>';
    if(pending)return '';
-   const reason=!feed?'请在桌面启动器中查看国服兑换码。':
-     feed.status==='offline'?'没有可显示的本地兑换码，联网后可刷新。':
+   const reason=!feed?'请打开桌面版启动器查看兑换码。':
+     feed.status==='offline'?'暂无缓存的兑换码，请联网后刷新。':
      feed.status==='error'?'暂时无法获取兑换码，请稍后刷新。':
      feed.status==='partial'?'暂时无法获取兑换码，请稍后刷新。':'暂无兑换码';
    return '<div class="giftEmpty card"><p>'+reason+'</p></div>';

@@ -21,7 +21,7 @@ function recordEmpty(){
  if(window.lacrLedger)return window.lacrLedger.empty();
  const g=state.record;
  if(!sources[g])return empty('star','还没有'+logName()+'记录','请在桌面版导入本地备份。','recordChooser','切换游戏');
- const why=state.alt&&state.imported.has(g)?'其他卡池的记录已保留。':'支持 '+sources[g]+' 导出的文件。';
+ const why=state.alt&&state.imported.has(g)?'已保留其他卡池的记录。':'支持 '+sources[g]+' 导出的文件。';
  return empty('star','还没有'+logName()+'记录',why,'import','导入记录')
 }
 function pullPortrait(g,hit,mark='star'){
@@ -52,7 +52,7 @@ function supplyRecords(all,data,p){
   <section class="logGroup"><div class="logTitle"><div>
    ${button('choosePool',label+icon('down',16),'poolTitle','title="切换补给分类"')}</div>
    <div class="logTools">${window.lacrLedger.detailButton(p.total)}</div></div>
-   ${entries||'<div class="noPlot">此分类还没有记录'+button('choosePool','切换分类','textBtn')+'</div>'}
+   ${entries||'<div class="noPlot">这个分类还没有记录'+button('choosePool','切换分类','textBtn')+'</div>'}
   </section>
   <section class="poolSummary"><div class="sumHead"><h2>分类统计</h2><span>${label}</span></div>
    <div class="readings">${readings.map(([k,n,unit])=>`<div class="reading"><span>${k}</span><strong>${comma(n)}<small>${unit}</small></strong></div>`).join('')}</div>
@@ -93,7 +93,7 @@ function records(){
    row('新物品平均抽数',mean(p.avg)??'—','抽')+row('距上次新物品',p.total?p.tail:'—','抽'):
    row(rare+'次数',count,'次')+row(rare+'平均抽数',meanPulls,'抽')+row('距上次获得'+rare,p.total&&!data.missing?pending:'—','抽'));
  const reason=data.missing?'部分记录缺少等级':data.hits.length?'缺少完整的抽取周期':p.total?'现有记录中没有'+rare:'此卡池还没有记录';
- const emptyPlot=`<div class="noPlot">${reason}${button(adjusted?'real':'choosePool',adjusted?'查看逐次记录':'切换卡池','textBtn')}</div>`;
+ const emptyPlot=`<div class="noPlot">${reason}${button(adjusted?'real':'choosePool',adjusted?'查看原始记录':'切换卡池','textBtn')}</div>`;
  return `<div class="dataPage ledger">${dataHero()}
  <div class="splitSummary">${overview(all)}
  <section class="logGroup">
@@ -119,7 +119,7 @@ function checkin(){
  if(!connected())return signInRequired('calendar','签到');
  if(!total)return '<div class="signPage">'+empty('calendar','预览中没有可签到的角色','','account','账号与工具')+'</div>';
  const failures=myRoles().filter(r=>s.issues.has(r.g)).length;
- const action=all?'今日已完成':signing?'签到中…':failures&&failures===total-done?'重试失败项':'一键签到';
+ const action=all?'今日已完成':signing?'签到中…':failures&&failures===total-done?'重试签到':'一键签到';
  return `<div class="signPage">
  <div class="signIntro"><div>${avatar()}<div><h1>米游社签到</h1>${button('account','米哈游账号 '+icon('down',15),'who')}</div></div>
  ${button('signAll',icon(all?'checkCircle':'calendar',20)+action,'primary',signing||all?'disabled':'')}</div>
@@ -135,7 +135,7 @@ function checkin(){
  <div class="days">${days+(ok?1:0)} 天</div>
  ${button('sign:'+g,ok?icon('check',17)+'已签到':ing?'签到中':err?'重试':'签到','signOne'+(ok?' done':''),ing||ok||signing?'disabled':'')}</div>`}).join('')}
  </section></div>
- <div class="foot">${icon('info',16)}模拟签到，不会向米游社发送请求。</div></div>`
+ <div class="foot">${icon('info',16)}预览中只模拟签到，不会向米游社发送请求。</div></div>`
 }
 
 const dailySamples={

@@ -79,9 +79,21 @@ internal sealed class FontOrigin(HttpMessageHandler? handler=null) : IDisposable
             remaining-=n;
         }
         if(remaining!=0||body.Remaining!=0||
-            await input.ReadAsync(buffer.AsMemory(0,1),token).ConfigureAwait(false)!=0||
+            await ReadBody(input,buffer.AsMemory(0,1),token).ConfigureAwait(false)!=0||
             !Convert.ToHexString(hash.GetHashAndReset()).Equals(pin.Sha256,StringComparison.OrdinalIgnoreCase))throw Invalid();
         token.ThrowIfCancellationRequested();
+    }
+
+    // With ResponseHeadersRead a connection reset can surface as an IOException
+    // after SendAsync succeeded. Translate only network reads, never disk writes.
+    private static async ValueTask<int> ReadBody(Stream input,Memory<byte> buffer,CancellationToken ct)
+    {
+        try { return await input.ReadAsync(buffer,ct).ConfigureAwait(false); }
+        catch(IOException e)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new HttpRequestException("字体下载中断。",e);
+        }
     }
 
     // DeflateStream may read ahead or tolerate an unexpectedly short source.
@@ -96,7 +108,7 @@ internal sealed class FontOrigin(HttpMessageHandler? handler=null) : IDisposable
             if(buffer.Length==0)return 0;
             if(Remaining==0)throw Invalid();
             int limit=Math.Min(buffer.Length,Remaining>1?Remaining-1:1);
-            int n=await input.ReadAsync(buffer[..limit],ct).ConfigureAwait(false);
+            int n=await ReadBody(input,buffer[..limit],ct).ConfigureAwait(false);
             if(n<=0||n>limit)throw Invalid();
             Remaining-=n;
             return n;

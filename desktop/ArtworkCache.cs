@@ -33,12 +33,13 @@ internal sealed class ArtworkCache:IDisposable
     private readonly LinkedList<Query> waiting=new();
     private readonly Dictionary<Query,LinkedListNode<Query>?> queued=[];
     private readonly Dictionary<string,Task<Image>> indexed=new(StringComparer.Ordinal);
-    private readonly OrderedDictionary<Query,long> retry=[];
+    private readonly OrderedDictionary<Query,(long After,bool Transient)> retry=[];
     private readonly OrderedDictionary<Query,string> hits=[];
     private readonly OrderedDictionary<string,string> verifiedSources=new(StringComparer.Ordinal);
     private readonly OrderedDictionary<string,byte[]> hot=new(StringComparer.Ordinal);
     private readonly Dictionary<string,(Task<ArtworkDirectory> Load,long Until)> directories=[];
     private int bytes;
+    private long connection;
     private Task? workers;
     private volatile bool disposed;
 
@@ -101,7 +102,7 @@ internal sealed class ArtworkCache:IDisposable
             if(old!=null){waiting.Remove(old);waiting.AddLast(old);}
             return;
         }
-        if(retry.TryGetValue(q,out var after)&&Environment.TickCount64<after)return;
+        if(retry.TryGetValue(q,out var wait)&&Environment.TickCount64<wait.After)return;
         if(waiting.Count==QueueLimit)
         {
             queued.Remove(waiting.First!.Value);
@@ -114,10 +115,38 @@ internal sealed class ArtworkCache:IDisposable
             await Task.WhenAll(Enumerable.Range(0,Parallelism).Select(_=>Worker(stop.Token))).ConfigureAwait(false);
         });
     }
-    private void Defer(Query q,int delay)
+    // The page remembers misses until artworkReady. Wake it on reconnect,
+    // without replaying offscreen requests or full-directory negative matches.
+    internal void Reconnect()
+    {
+        lock(gate)
+        {
+            if(disposed)return;
+            connection++;
+            var failed=retry.Where(pair=>pair.Value.Transient).Select(pair=>pair.Key).ToArray();
+            if(failed.Length==0)return;
+            foreach(var q in failed)retry.Remove(q);
+        }
+        ForgetFailedDirectories();
+        if(!disposed)ready();
+    }
+
+    private void ForgetFailedDirectories()
+    {
+        lock(directories)
+        {
+            foreach(var game in directories.Keys.ToArray())
+            {
+                var load=directories[game].Load;
+                if(load.IsCompleted&&(!load.IsCompletedSuccessfully||load.Result.Partial))directories.Remove(game);
+            }
+        }
+    }
+
+    private void Defer(Query q,int delay,bool transient=false)
     {
         hits.Remove(q);
-        retry[q]=Environment.TickCount64+delay;
+        retry[q]=(Environment.TickCount64+delay,transient);
         if(retry.Count>MaxFiles)retry.RemoveAt(0);
     }
 
@@ -138,7 +167,8 @@ internal sealed class ArtworkCache:IDisposable
             directories[game]=(task,long.MaxValue);
             _=task.ContinueWith(done=>{
                 int ttl=!done.IsCompletedSuccessfully?5000:done.Result.Partial?30000:3600000;
-                lock(directories)if(!disposed)directories[game]=(done,Environment.TickCount64+ttl);
+                lock(directories)if(!disposed&&directories.GetValueOrDefault(game).Load==done)
+                    directories[game]=(done,Environment.TickCount64+ttl);
             },CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
             return task;
         }
@@ -186,15 +216,17 @@ internal sealed class ArtworkCache:IDisposable
         {
             await jobs.WaitAsync(ct).ConfigureAwait(false);
             Query q;
+            long started;
             lock(gate)
             {
                 if(disposed)return;
+                started=connection;
                 q=waiting.Last!.Value;
                 waiting.RemoveLast();
                 queued[q]=null;
             }
             Image? image=null;
-            bool fromIndex=false;
+            bool fromIndex=false,transient=true;
             int delay=5000;
             try
             {
@@ -219,7 +251,11 @@ internal sealed class ArtworkCache:IDisposable
                             image=await Download(url,ct).ConfigureAwait(false);
                             store.Save(key,image);
                         }
-                        else if(q.Source==null)delay=directory.Partial?30000:3600000;
+                        else if(q.Source==null)
+                        {
+                            transient=directory.Partial;
+                            delay=directory.Partial?30000:3600000;
+                        }
                     }
                 }
             }
@@ -231,26 +267,36 @@ internal sealed class ArtworkCache:IDisposable
                 queued.Remove(q);
                 if(image==null)
                 {
-                    Defer(q,delay);
-                    continue;
+                    if(!transient||started==connection)
+                    {
+                        Defer(q,delay,transient);
+                        continue;
+                    }
+                    // Reconnect raced the old transfer. A visible portrait gets
+                    // one new lookup, while a second failure enters cooldown.
+                    hits.Remove(q);
                 }
-                string file=image.File;
-                if(fromIndex)
+                else
                 {
-                    verifiedSources[q.Source!]=file;
-                    if(verifiedSources.Count>MaxFiles)verifiedSources.RemoveAt(0);
-                }
-                hits[q]=file;
-                // A very long ledger may request more than a whole cache on
-                // every redraw. Do not let an eviction immediately trigger itself.
-                if(hits.Count>MaxFiles)Defer(hits.GetAt(0).Key,60000);
-                if(hot.Remove(file,out var previous))bytes-=previous.Length;
-                hot.Add(file,image.Data);bytes+=image.Data.Length;
-                while(bytes>HotBytes||hot.Count>MaxFiles)
-                {
-                    bytes-=hot.GetAt(0).Value.Length;hot.RemoveAt(0);
+                    string file=image.File;
+                    if(fromIndex)
+                    {
+                        verifiedSources[q.Source!]=file;
+                        if(verifiedSources.Count>MaxFiles)verifiedSources.RemoveAt(0);
+                    }
+                    hits[q]=file;
+                    // A very long ledger may request more than a whole cache on
+                    // every redraw. Do not let an eviction immediately trigger itself.
+                    if(hits.Count>MaxFiles)Defer(hits.GetAt(0).Key,60000);
+                    if(hot.Remove(file,out var previous))bytes-=previous.Length;
+                    hot.Add(file,image.Data);bytes+=image.Data.Length;
+                    while(bytes>HotBytes||hot.Count>MaxFiles)
+                    {
+                        bytes-=hot.GetAt(0).Value.Length;hot.RemoveAt(0);
+                    }
                 }
             }
+            if(image==null)ForgetFailedDirectories();
             try{if(!disposed)ready();}catch(Exception){/* UI teardown must not stop the other downloads. */}
         }
     }
@@ -306,17 +352,24 @@ internal sealed class ArtworkCache:IDisposable
                 foreach(var info in new DirectoryInfo(folder).EnumerateFiles())
                 {
                     ct.ThrowIfCancellationRequested();
-                    var parts=info.Name.Split('.');
-                    if(parts is [_, "tmp"]&&Guid.TryParseExact(parts[0],"N",out _)&&Safe(info))
+                    try
                     {
-                        try{info.Delete();}catch(Exception e) when(DiskError(e)){ }
-                        continue;
+                        var parts=info.Name.Split('.');
+                        if(parts is [_, "tmp"]&&Guid.TryParseExact(parts[0],"N",out _)&&Safe(info))
+                        {
+                            try{info.Delete();}catch(Exception e) when(DiskError(e)){ }
+                            continue;
+                        }
+                        if(parts.Length!=3||!Hex(parts[0])||!Hex(parts[1])||
+                            parts[2] is not ("png" or "jpg" or "webp")||!Safe(info))continue;
+                        if(info.Length is <12 or >MaxImage||files.ContainsKey(parts[0])){info.Delete();continue;}
+                        Reserve(info.Length);
+                        files.Add(parts[0],new(info.FullName,info.Length,info.LastWriteTimeUtc));total+=info.Length;
                     }
-                    if(parts.Length!=3||!Hex(parts[0])||!Hex(parts[1])||
-                        parts[2] is not ("png" or "jpg" or "webp")||!Safe(info))continue;
-                    if(info.Length is <12 or >MaxImage||files.ContainsKey(parts[0])){info.Delete();continue;}
-                    Reserve(info.Length);
-                    files.Add(parts[0],new(info.FullName,info.Length,info.LastWriteTimeUtc));total+=info.Length;
+                    catch(Exception e) when(DiskError(e))
+                    {
+                        // A single locked or read-only damaged file must not hide later cached images.
+                    }
                 }
             }
             catch(Exception e) when(DiskError(e)){ }

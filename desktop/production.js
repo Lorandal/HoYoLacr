@@ -4,7 +4,7 @@
   const host = window.chrome.webview;
   const meta=document.querySelector('meta[name="lacr-build"]');
   const version=esc(meta?.content||'开发版');
-  const stamp=[meta?.dataset.hash,meta?.dataset.time].filter(Boolean).map(esc).join('　');
+  const stamp=version.startsWith('Beta.')?'':[meta?.dataset.hash,meta?.dataset.time].filter(Boolean).map(esc).join('　');
   const order = ['hk4e','hkrpg','nap','hyg','bh3'];
   const store = new Map();
   let official = {status:'missing'};
@@ -291,19 +291,22 @@
 
   let folderFailure=null,folderOrigin='';
   const folderErrors={
-    folderPath:'目录路径不符合要求，请选择本机游戏实际安装目录。',
-    folderExe:'未找到或无法读取游戏主程序，请检查所选目录。',
-    folderConfig:'无法读取安装配置 config.ini，请核对目录或用米哈游启动器修复。',
-    folderChannel:'无法确认是国服正式服，请核对安装渠道。',
-    folderVersion:'本地版本比已知正式服版本新，请联网后重新选择目录以刷新版本。',
-    folderIdentity:'无法通过 app.info 确认游戏身份，请核对游戏或修复安装。',
-    folderSignature:'主程序数字签名未通过验证，请用米哈游启动器修复后重试。',
-    folderDigest:'主程序文件摘要与官方版本不符，请修复游戏后重试。',
+    folderPath:'无法使用此路径。请选择本地磁盘上的游戏目录，避开快捷方式和链接目录。',
+    folderExe:'在这个目录里找不到游戏主程序，或无法读取该文件。',
+    folderConfig:'游戏配置文件 config.ini 缺失或无法读取，请用米哈游启动器修复游戏。',
+    folderChannel:'安装配置中的渠道信息不符。请选择国服官服的正式版游戏。',
+    folderRegistration:'找到了游戏文件，但还不能确认安装渠道。请先在米哈游启动器中关联这款游戏，再回来重新选择。',
+    folderVersionConflict:'主程序和游戏文件的版本不一致。请先在米哈游启动器中完成更新或修复。',
+    folderMarker:'缺少版本文件 version_info，请用米哈游启动器修复游戏。',
+    folderVersion:'本地游戏比已知的正式版本新。请联网后重新选择目录。',
+    folderIdentity:'游戏标识文件 app.info 缺失或内容不符。请检查是否选对了游戏。',
+    folderSignature:'Windows 无法验证游戏主程序的数字签名。请用米哈游启动器修复游戏。',
+    folderDigest:'主程序的文件摘要与官方版本不符，请用米哈游启动器修复游戏。',
     folderAccess:'无法读取游戏目录或文件，请检查读取权限后重试。',
     folderCatalog:'暂时缺少官方版本校验信息，请联网后重新选择目录。',
-    folderRejected:'所选目录未通过正式服校验，请核对安装位置。',
+    folderRejected:'无法确认游戏的安装位置，请重新选择目录。',
     folderSaveFailed:'未能保存游戏位置，请检查配置目录的写入权限。',
-    changed:'核验期间安装信息发生变化，请重新选择目录。',
+    changed:'检查时游戏文件发生了变化，请重新选择目录。',
     update:'所选游戏版本过旧，请使用米哈游启动器更新。'
   };
   function panelFor(type){
@@ -325,13 +328,12 @@
       case 'options':return gameOptions();
       case 'prefs':return preferences();
       case 'locate':case 'unverified':
-        if(folderFailure?.source==='home'&&folderFailure.key===g)return dim(name+'定位失败',esc(folderFailure.message)+
-          '<br>请选择包含 '+Gexe(g)+' 的目录。'+button('official','前往米哈游启动器安装或修复','historyPaste'),
+        if(folderFailure?.source==='home'&&folderFailure.key===g)return dim('未能关联《'+name+'》',esc(folderFailure.message)+
+          (folderFailure.reason==='folderExe'?'<br>请选择包含 '+Gexe(g)+' 的目录。':'')+button('official','打开米哈游启动器','historyPaste'),
           pair('dismiss','取消','chooseFolder:'+g,'重新选择目录',!!task),'folder');
-        return dim(item.status==='rejected'?'暂时无法启动':'定位'+name,
-        (item.status==='rejected'?(folderErrors[item.failure]||'无法核验'+name+'的正式服安装目录。'):'未找到正式服安装记录。')+
-        '请在本机任一磁盘上选择包含 '+Gexe(g)+' 的游戏目录。'+
-        button('official','前往米哈游启动器安装或修复','historyPaste'),
+        return dim('定位《'+name+'》',
+        (item.status==='rejected'?(folderErrors[item.failure]||'无法确认游戏的安装位置。'):'请选择包含 '+Gexe(g)+' 的游戏目录。')+
+        button('official','打开米哈游启动器','historyPaste'),
         pair('dismiss','取消','chooseFolder:'+g,'选择目录',!!task),'folder');
       case 'official':case 'launcherPath':return officialReady()?dim('米哈游启动器',
         `已核验数字签名　·　${esc(official.version||'')}<span class="file nativePath">${esc(official.path)}</span>`,
@@ -562,7 +564,7 @@
     gameSwitch.warmGames();
     const product=games[data.key]?.name||'游戏';
     const messages={
-      folderLinked:'已关联'+product+'正式服目录',
+      folderLinked:'已关联《'+product+'》',
       folderReset:'已恢复使用米哈游启动器的安装记录',
       folderBusy:'请先退出'+product+'，再更改位置',
       folderRejected:'目录未通过正式服校验，请选择包含 '+Gexe(data.key)+' 的游戏目录',
@@ -592,7 +594,7 @@
       changed:request.startsWith('focus:')?'无法核实游戏窗口，请重新识别游戏位置':'安装信息已变化，未启动。请核对游戏位置后重试',
       officialChanged:'官方启动器信息已变化，请重新识别',
       update:product+'需要更新，请打开米哈游启动器',
-      notReady:'尚未核验正式服安装，请重新识别',
+      notReady:'还没找到游戏，请重新选择安装目录',
       scanFailed:'识别失败，请检查官方安装记录后重试',
       graphicsPreset:'请先将星铁画质设为「自定义」并保存',
       graphicsMissing:'无法读取星铁画质设置，请在游戏中保存自定义画质后重试',
@@ -604,7 +606,7 @@
       const message=folderErrors[data.result];
       messages[data.result]=product+'定位失败。'+message;
       if(folderOrigin==='home'&&!panel&&state.pane==='home'&&state.g===data.key){
-        folderFailure={key:data.key,message,source:'home'};
+        folderFailure={key:data.key,message,source:'home',reason:data.result};
         show('locate');
         delete messages[data.result];
       }else if(folderOrigin==='options'&&panel==='options'&&state.g===data.key){

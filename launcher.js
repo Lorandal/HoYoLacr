@@ -63,7 +63,7 @@ function dispatchAction(action,trusted,pointer,restore){
   case 'returnImport':show('import');break;
   case 'range':s.backupAll=!s.backupAll;s.format=0;refresh();break;
   case 'importSource':show('importPreview');break;
-  case 'exportDone':hide();notify('导出预览完成，未写入文件');break;
+  case 'exportDone':hide();notify('已模拟导出，没有生成文件');break;
   case 'go':changePage('home',v,pointer);break;
   // The rail always opens the game's home. Only the title chooser changes a tool's scope.
   case 'pick':
@@ -112,7 +112,7 @@ function dispatchAction(action,trusted,pointer,restore){
   case 'pool':if(panel==='choosePool')hide();s.pool=+v;refresh();break;
   case 'history':s.history=v==='1';refresh();break;
   case 'uid':s.alt=v==='1';s.pool=0;hide();render();break;
-  case 'importDone':s.imported.add(s.record);s.alt=true;s.pool=0;hide();render();notify('导入预览完成，未保存到本地');break;
+  case 'importDone':s.imported.add(s.record);s.alt=true;s.pool=0;hide();render();notify('已模拟导入，记录未保存到本地');break;
   case 'sync':sync();break;
   case 'retry':s.syncFail=false;hide();sync();break;
   case 'sign':sign([v]);break;

@@ -17,7 +17,20 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
     }) { Timeout = TimeSpan.FromSeconds(90) };
     private readonly ConcurrentDictionary<string, Asset> files = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim write = new(1);
-    private sealed record Asset(string Name, long Bytes);
+    private sealed record Asset(string Name, long Bytes, string? Digest=null);
+    // Cache verification per file generation, not on every WebView media read.
+    private readonly ConcurrentDictionary<string,(long Bytes,long Modified,string Digest)> verified = new(StringComparer.Ordinal);
+
+    private string Digest(FileStream stream)
+    {
+        long modified=File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks;
+        if (verified.TryGetValue(stream.Name,out var prior) && prior.Bytes==stream.Length && prior.Modified==modified)
+            return prior.Digest;
+        var digest=Convert.ToHexString(SHA256.HashData(stream));
+        stream.Position=0;
+        verified[stream.Name]=(stream.Length,modified,digest);
+        return digest;
+    }
     private sealed record Manifest(Edition Source, Asset Poster, Asset? Theme, Asset? Video, Edition[]? Choices=null);
     internal sealed record Preview(string id, string? image, bool dynamic);
     private static string FileId(string url) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url))) +
@@ -31,14 +44,6 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
         return true;
     }
 
-    private static bool ValidAsset(string folder, Asset? asset, string? url, bool video)
-    {
-        if (url == null || asset == null || !(video ? PublicContent.Video(url) : PublicContent.Image(url)) ||
-            asset.Name != FileId(url) || asset.Bytes <= 0 || asset.Bytes > (video ? 64 : 16) * 1024 * 1024) return false;
-        var file = new FileInfo(Path.Combine(folder,asset.Name));
-        return file.Exists && file.Length == asset.Bytes && !file.Attributes.HasFlag(FileAttributes.ReparsePoint);
-    }
-
     private Manifest? Read(Product game)
     {
         string folder=Folder(game), path=Path.Combine(folder,"current.json");
@@ -48,11 +53,8 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
             Manifest? m;
             using (var file = RegisteredInstallations.OpenFile(path,32768))
                 m = JsonSerializer.Deserialize<Manifest>(file);
-            if (m?.Source?.image == null || !ValidAsset(folder,m.Poster,m.Source.image,false)) return null;
-            return m with {
-                Theme = ValidAsset(folder,m.Theme,m.Source.theme,false) ? m.Theme : null,
-                Video = ValidAsset(folder,m.Video,m.Source.url,true) ? m.Video : null
-            };
+            // Keep the validated choice list usable even when the selected poster is gone.
+            return m?.Source?.image!=null && m.Poster!=null ? m : null;
         }
         catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { return null; }
     }
@@ -68,18 +70,23 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
     private Edition Expose(Product game, Manifest m) =>
         new(Url(game,m.Poster),Url(game,m.Theme),Url(game,m.Video),m.Source.baked??game.Key=="hk4e",m.Source.choice);
 
-    private static Asset? Existing(string folder,string? url,bool video=false)
+    private Asset? Existing(string folder,string? url,Asset? expected,bool video=false)
     {
-        if(url==null)return null;
+        if(url==null || !(video?PublicContent.Video(url):PublicContent.Image(url)))return null;
         var name=FileId(url);
-        var file=new FileInfo(Path.Combine(folder,name));
-        if(!file.Exists||file.Attributes.HasFlag(FileAttributes.ReparsePoint))return null;
-        var found=new Asset(name,file.Length);
-        if(!ValidAsset(folder,found,url,video))return null;
-        using var stream=RegisteredInstallations.OpenFile(file.FullName,found.Bytes);
-        Span<byte> data=stackalloc byte[64];
-        int n=stream.Read(data);
-        return (video?data[..n].StartsWith(new byte[]{0x1a,0x45,0xdf,0xa3}):IsPicture(url,data[..n]))?found:null;
+        if(expected!=null && expected.Name!=name)return null;
+        try
+        {
+            using var stream=RegisteredInstallations.OpenFile(Path.Combine(folder,name),(video?64:16)*1024*1024);
+            if(expected!=null && expected.Bytes!=stream.Length)return null;
+            var digest=Digest(stream);
+            if(expected?.Digest!=null && expected.Digest!=digest)return null;
+            Span<byte> data=stackalloc byte[64];
+            int n=stream.Read(data);
+            bool valid=video?data[..n].StartsWith(new byte[]{0x1a,0x45,0xdf,0xa3}):IsPicture(url,data[..n]);
+            return valid?new Asset(name,stream.Length,digest):null;
+        }
+        catch(Exception ex)when(InstallPolicy.SafeFailure(ex)){return null;}
     }
 
     internal Edition[] Choices(Product game)
@@ -98,6 +105,7 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
         if(items.Length==0)return [];
         string folder=Folder(game);
         if(!PrepareFolder(folder))return [];
+        var current=Read(game);
         var previews=new Preview[items.Length];
         var options=new ParallelOptions { CancellationToken=ct,MaxDegreeOfParallelism=2 };
         await Parallel.ForEachAsync(Enumerable.Range(0,items.Length),options,async (i,token)=>
@@ -106,7 +114,7 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
             Asset? asset=null;
             try
             {
-                asset=Existing(folder,item.image);
+                asset=Existing(folder,item.image,current?.Source.image==item.image?current?.Poster:null);
                 if(asset==null&&online)asset=await Download(folder,item.image!,false,token).ConfigureAwait(false);
             }
             catch(Exception ex)when(!token.IsCancellationRequested&&(InstallPolicy.SafeFailure(ex)||ex is HttpRequestException or OperationCanceledException)){}
@@ -115,7 +123,18 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
         return previews;
     }
 
-    internal Edition? Current(Product game) => Read(game) is { } m ? Expose(game,m) : null;
+    internal Edition? Current(Product game)
+    {
+        if(Read(game) is not {} m)return null;
+        var folder=Folder(game);
+        var poster=Existing(folder,m.Source.image,m.Poster);
+        if(poster==null)return null;
+        return Expose(game,m with {
+            Poster=poster,
+            Theme=m.Theme==null?null:Existing(folder,m.Source.theme,m.Theme),
+            Video=m.Video==null?null:Existing(folder,m.Source.url,m.Video,true)
+        });
+    }
 
     internal Stream? Open(string address)
     {
@@ -123,21 +142,30 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
         try
         {
             var stream=RegisteredInstallations.OpenFile(asset.Name,asset.Bytes);
-            if (stream.Length == asset.Bytes) return stream;
+            try
+            {
+                // No hashing on the UI thread. A changed file must go through the cache worker again.
+                if (stream.Length == asset.Bytes && verified.TryGetValue(stream.Name,out var prior) &&
+                    prior.Bytes==asset.Bytes && prior.Digest==asset.Digest &&
+                    File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks==prior.Modified) return stream;
+            }
+            catch { stream.Dispose(); throw; }
             stream.Dispose();
         }
         catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { }
         return null;
     }
 
-    private static async Task Save(string file, byte[] bytes, CancellationToken ct)
+    private static async Task<long> Save(string file, byte[] bytes, CancellationToken ct)
     {
         var temp=file+"."+Guid.NewGuid().ToString("N")+".part";
         try
         {
             await File.WriteAllBytesAsync(temp,bytes,ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            long modified=File.GetLastWriteTimeUtc(temp).Ticks;
             File.Move(temp,file,true);
+            return modified;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
@@ -173,8 +201,11 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
         if (video) WallpaperVideo.KeepPicture(bytes);
         else if (!IsPicture(url,bytes)) throw new InvalidDataException();
         var name=FileId(url);
-        await Save(Path.Combine(folder,name),bytes,ct).ConfigureAwait(false);
-        return new(name,bytes.Length);
+        string file=Path.Combine(folder,name);
+        string digest=Convert.ToHexString(SHA256.HashData(bytes));
+        long modified=await Save(file,bytes,ct).ConfigureAwait(false);
+        verified[file]=(bytes.Length,modified,digest);
+        return new(name,bytes.Length,digest);
     }
 
     private static bool IsPicture(string url, ReadOnlySpan<byte> data) => data.Length > 32 &&
@@ -195,11 +226,11 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
             string folder=Folder(game);
             if(!PrepareFolder(folder))throw new InvalidDataException();
             var old=Read(game);
-            var poster=old?.Source.image==source.image ? old!.Poster : Existing(folder,source.image);
+            var poster=Existing(folder,source.image,old?.Source.image==source.image?old?.Poster:null);
             if(poster==null&&!online)throw new InvalidDataException();
             poster??=await Download(folder,source.image,false,ct).ConfigureAwait(false);
-            Asset? theme=old?.Source.theme==source.theme ? old?.Theme : Existing(folder,source.theme);
-            Asset? video=old?.Source.url==source.url ? old?.Video : Existing(folder,source.url,true);
+            Asset? theme=Existing(folder,source.theme,old?.Source.theme==source.theme?old?.Theme:null);
+            Asset? video=Existing(folder,source.url,old?.Source.url==source.url?old?.Video:null,true);
             if (online && source.theme!=null && theme==null)
             {
                 try { theme=await Download(folder,source.theme,false,ct).ConfigureAwait(false); }
@@ -228,6 +259,7 @@ internal sealed class WallpaperCache(string root, HttpClient? transport = null)
                     Path.GetFileNameWithoutExtension(name).Length!=64 || !Path.GetFileNameWithoutExtension(name).All(char.IsAsciiHexDigit) ||
                     Path.GetExtension(name) is not (".webp" or ".png" or ".jpg" or ".jpeg" or ".webm")) continue;
                 files.TryRemove(Origin+game.Key+"/"+name,out _);
+                verified.TryRemove(path,out _);
                 try { File.Delete(path); } catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) {}
             }
             return result;
