@@ -2,18 +2,18 @@
 
 HOYO LACR+ 是一款非官方 Windows 启动器，支持《原神》《崩坏：星穹铁道》《绝区零》《星布谷地》和《崩坏3》的国服正式版。你可以在这里启动游戏、查看活动、管理抽卡记录和截图，也可以一键复制兑换码。
 
-**Beta.0.5.0.55_A21021A** · [GitLab 下载](https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.55) · [GitHub 下载](https://github.com/Lorandal/HoYoLacr/releases/tag/Beta.0.5.0.55)
+**Beta.0.5.0.56_36DBDF6** · [GitLab 下载](https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.56) · [GitHub 下载](https://github.com/Lorandal/HoYoLacr/releases/tag/Beta.0.5.0.56)
 
 ## 安装与更新
 
 如果已经装过，在「设置 → 启动器更新」里检查更新即可。更新会沿用原安装位置。
 
-如果安装包没有找到旧版，请选择原来存放 `HOYO LACR+.exe` 的文件夹。识别到 Beta.0.5.0.50 至 Beta.0.5.0.54 的安装版后，按钮会变为「立即更新」。便携版请单独保留。
+如果安装包没有找到旧版，请选择原来存放 `HOYO LACR+.exe` 的文件夹。识别到 Beta.0.5.0.50 至 Beta.0.5.0.55 的安装版后，按钮会变为「立即更新」。便携版请单独保留。
 
-首次安装可自选目录。两个版本功能相同，均适用于 Windows x64，仅为当前用户安装。
+首次安装时，选好位置就会显示完整路径。例如，选择 D 盘的「软件」文件夹后，点「立即安装」会自动创建 `D:\软件\HoYoLacr`。两个版本功能相同，均适用于 Windows x64，仅为当前用户安装。
 
-- **标准版** `HoYoLacr-0.5.0.55-x64-Setup.exe` 体积较小。首次使用时会从[小米官网](https://hyperos.mi.com/font/download)下载 MiSans 字体，约 26 MB。下载前或离线时先用系统字体。
-- **内置字库版** `HoYoLacr-0.5.0.55-x64-Fonts-Setup.exe` 已包含 MiSans 字体，适合网络受限的电脑。
+- **标准版** `HoYoLacr-0.5.0.56-x64-Setup.exe` 体积较小。首次使用时会从[小米官网](https://hyperos.mi.com/font/download)下载 MiSans 字体，约 26 MB。下载前或离线时先用系统字体。
+- **内置字库版** `HoYoLacr-0.5.0.56-x64-Fonts-Setup.exe` 已包含 MiSans 字体，适合网络受限的电脑。
 
 两种安装包都会检查 .NET 10 桌面运行时和 WebView2。电脑上缺少这些组件时，安装程序会先询问你是否从微软下载。卸载启动器会保留游戏、账号资料、设置和抽卡记录。
 

@@ -43,7 +43,7 @@ VIAddVersionKey "LegalCopyright" "HOYO LACR+"
   !define Key "Software\Microsoft\Windows\CurrentVersion\Uninstall\HOYO.LACR.Plus"
   !define Programs "$SMPROGRAMS"
   !define Desktop "$DESKTOP"
-  InstallDir "$LOCALAPPDATA\Programs\${Product}"
+  InstallDir "$LOCALAPPDATA\Programs\HoYoLacr"
 !endif
 
 !ifdef WithFonts
@@ -346,6 +346,15 @@ Function .onInit
     StrCpy $WizardMode "install"
     ${If} $Previous != ""
       StrCpy $WizardMode "upgrade"
+    !ifndef TestInstall
+    ${ElseIf} $INSTDIR == "$LOCALAPPDATA\Programs\HoYoLacr"
+    ${AndIfNot} ${Silent}
+    ${AndIfNot} ${FileExists} "$INSTDIR\${AppFile}"
+    ${AndIfNot} ${FileExists} "$INSTDIR\${RemoveFile}"
+    ${AndIf} ${FileExists} "$LOCALAPPDATA\Programs\${Product}\${AppFile}"
+      ; Preserve the old default when its registration is missing. The wizard verifies it first.
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${Product}"
+    !endif
     ${EndIf}
   ${EndIf}
   Call StartWizard

@@ -20,6 +20,7 @@ using Forms = System.Windows.Forms;
 
 internal sealed class Wizard
 {
+    private const string InstallFolder = "HoYoLacr";
     private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
     private readonly Window window;
     private readonly TextBox location;
@@ -94,6 +95,7 @@ internal sealed class Wizard
         detect.Tick += delegate { detect.Stop(); DetectFolder(false); };
         location.TextChanged += delegate {
             Show("Error", false);
+            Show("Destination", false);
             if (!remove && !upgrade && !busy)
             {
                 SetRecovery(null);
@@ -243,9 +245,17 @@ internal sealed class Wizard
     {
         using (var dialog = new Forms.FolderBrowserDialog { Description = "选择 HOYO LACR+ 安装位置", ShowNewFolderButton = true })
         {
-            dialog.SelectedPath = location.Text;
-            if (dialog.ShowDialog(new Owner(window)) == Forms.DialogResult.OK)
-                location.Text = dialog.SelectedPath;
+            string start = location.Text.Trim();
+            if (CheckPath(start) == null)
+            {
+                while (!Directory.Exists(start) && start.Length > 3) start = Path.GetDirectoryName(start);
+                dialog.SelectedPath = start;
+            }
+            if (dialog.ShowDialog(new Owner(window)) != Forms.DialogResult.OK) return;
+            location.Text = dialog.SelectedPath;
+            DetectFolder(false, true);
+            location.CaretIndex = location.Text.Length;
+            location.ScrollToEnd();
         }
     }
 
@@ -281,7 +291,10 @@ internal sealed class Wizard
             "312654752FDC9145348F913271C473355894B2F32B5CE781D24C2C80D033386E" } },
         { "0.5.0.54", new[] { "0DEEA99C7BF8323E51ED1E05DEB9A6E55DA1445DD0B3643BB174172D2E9945D8",
             "F244118DDF93B6B5C8E6D35105108C4A23D4BFEA1F0B7EC3CA80734F3B6E123B",
-            "4AA8F1E6B2C3351F4284C00EEC77B061D7DB89698D349F513D9B4CFB723ABFB0" } }
+            "4AA8F1E6B2C3351F4284C00EEC77B061D7DB89698D349F513D9B4CFB723ABFB0" } },
+        { "0.5.0.55", new[] { "E4F6D24B7297331385773B34C77E591FE8D21AD19155E9910DF09C697158A08C",
+            "C8EBAC6F5519CDCF763B85AB584BEA4D229CDA9EE1B3BDF801732E29FAF5577D",
+            "94B7F457A79D8909AB3F5550CFADBDEF6AF263E7FE346A44F9F19A4DEBC87269" } }
     };
 
     private static string Hash(Stream input)
@@ -332,9 +345,8 @@ internal sealed class Wizard
         return null;
     }
 
-    private static string Inspect(string folder, Version build, string package, bool withFonts, out string proof)
+    private static string CheckPath(string folder)
     {
-        proof = null;
         if (folder.Length > 220) return "路径过长，请选择不超过 220 个字符的目录。";
         if (!Regex.IsMatch(folder, @"^[A-Za-z]:\\[^\\]") || folder.Substring(3).Replace("\\", "").IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return "请选择本地磁盘中的文件夹，不能直接安装到盘符根目录。";
@@ -351,7 +363,45 @@ internal sealed class Wizard
                 if (File.Exists(dir.FullName)) return "路径中已有同名文件，请换一个文件夹。";
                 if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0) return "不能安装到链接或重定向目录，请选择普通文件夹。";
             }
-            string problem = Identify(folder, build, package, out proof);
+            return null;
+        }
+        catch (Exception) { return "无法读取该目录，请检查路径或选择其他文件夹。"; }
+    }
+
+    private static bool HasEntry(string file)
+    {
+        try { File.GetAttributes(file); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    // Only interactive selections are parent directories. The worker always verifies the exact destination.
+    private static string ResolveSelection(string input, out string path)
+    {
+        path = input.Trim();
+        if (Regex.IsMatch(path, @"^[A-Za-z]:\\$")) path += InstallFolder;
+        else path = path.TrimEnd('\\');
+        if (path.EndsWith("\\" + InstallFolder, StringComparison.OrdinalIgnoreCase)) return null;
+        string problem = CheckPath(path);
+        if (problem != null) return problem;
+        try
+        {
+            // An old install may have any name. Even untrusted leftovers must go through Identify.
+            if (!HasEntry(Path.Combine(path, "HOYO LACR+.exe")) && !HasEntry(Path.Combine(path, "卸载 HOYO LACR+.exe")))
+                path = Path.Combine(path, InstallFolder);
+            return null;
+        }
+        catch (Exception) { return "无法读取该目录，请检查路径或选择其他文件夹。"; }
+    }
+
+    private static string Inspect(string folder, Version build, string package, bool withFonts, out string proof)
+    {
+        proof = null;
+        string problem = CheckPath(folder);
+        if (problem != null) return problem;
+        try
+        {
+            problem = Identify(folder, build, package, out proof);
             if (problem != null || !withFonts) return problem;
             var originals = new Dictionary<string, string> {
                 { "MiSansVF.ttf", "0DDEF90648998900175CFDCA9A6F087A2544C182F130B0AD4F7E94A03A115E79" },
@@ -380,29 +430,37 @@ internal sealed class Wizard
         Label("PathLabel", proof == null ? "安装位置" : "原安装位置");
     }
 
-    private bool DetectFolder(bool confirm)
+    private bool DetectFolder(bool confirm, bool fromPicker = false)
     {
         detect.Stop();
         if (busy || done || failed || upgrade || remove) return false;
-        string path = location.Text.Trim().TrimEnd('\\');
-        string proof;
-        string error = Inspect(path, target, packageDigest, fonts, out proof);
+        string path, proof = null;
+        string error = ResolveSelection(location.Text, out path);
+        if (error == null) error = Inspect(path, target, packageDigest, fonts, out proof);
+        bool changed = proof != recovery;
+        if ((fromPicker || confirm && error == null) && location.Text != path)
+        {
+            location.Text = path;
+            detect.Stop();
+        }
         if (error != null)
         {
             SetRecovery(null);
             if (confirm) Error(error);
-            else if (path.Length > 3 && Regex.IsMatch(path, @"^[A-Za-z]:\\") && Directory.Exists(path))
+            else if (fromPicker || path.Length > 3)
             {
                 Label("Error", error);
                 Show("Error", true);
             }
             return false;
         }
-        bool changed = proof != recovery;
-        if (confirm && location.Text != path) location.Text = path;
-        detect.Stop();
         Show("Error", false);
         SetRecovery(proof);
+        // Keep the caret in place while typing and preview only the part of the flow
+        // where the field still contains a parent instead of the final path.
+        if (location.Text != path)
+            Label("Destination", (proof == null ? "将安装到 " : "将在此更新 ") + path);
+        Show("Destination", location.Text != path);
         // A fast Enter on a newly chosen folder must not approve an unseen overwrite.
         return !changed;
     }
