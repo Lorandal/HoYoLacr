@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -35,7 +36,7 @@ internal sealed partial class PublicContent
     // A single announcement may cover several pools. The article cover belongs
     // to its lead group. For a separate rerun, use only the illustration directly
     // above a matching character description, never a light cone or a rule image.
-    private static string? WarpIllustration(JsonElement row,string id,string characters)
+    private static string? WarpIllustration(JsonElement row,string id,string characters,string? title=null)
     {
         if (characters.Length==0 || characters.Contains('、')) return null;
         string html=row.Str("sContent");
@@ -50,7 +51,7 @@ internal sealed partial class PublicContent
             int end=i+1<images.Count ? images[i+1].Index : html.Length;
             string caption=Plain(html.Substring(start,Math.Min(1400,end-start))).Split('▌',2)[0];
             int marker=caption.IndexOf("角色活动跃迁期间",StringComparison.Ordinal);
-            if(marker is <0 or >80) continue;
+            if(marker is <0 or >80||title!=null&&!caption[..marker].TrimEnd().EndsWith("「"+title+"」",StringComparison.Ordinal))continue;
             var name=WarpNames.Match(caption,marker,Math.Min(160,caption.Length-marker));
             if(name.Success && name.Groups["kind"].Value=="角色" && name.Groups["name"].Captures.Count==1 &&
                 name.Groups["name"].Value.Split(['(','（'],2)[0].Trim()==characters) return uri;
@@ -61,6 +62,18 @@ internal sealed partial class PublicContent
     private const string BannerVersion=@"[0-9]{1,2}\.[0-9]{1,2}";
     private static readonly Regex BannerTitle=new(@"\A(?<version>"+BannerVersion+@")\s*版本\s*(?<kind>活动跃迁|限时频段)(?:[（(](?:其[一二三四]|[上中下]期)[）)])?\z",RegexOptions.None,Rx);
     private static readonly Regex BannerRelease=new(@"\A(?<version>"+BannerVersion+@")\s*版本.{0,38}更新(?:公告|说明)\z",RegexOptions.None,Rx);
+    private static readonly Regex WarpPreview=new(
+        @"\A(?:(?<version>"+BannerVersion+@")\s*版本|【(?<version>"+BannerVersion+@")】)\s*"+
+        @"(?:预下载\s*[&＆]\s*)?更新(?:维护)?预告(?:\s*[&＆]\s*预下载)?\z",RegexOptions.None,Rx);
+    private static readonly Regex WarpAnchor=new(
+        """<a(?:\s+(?<attr>[a-z0-9_:-]+)\s*=\s*(?:"(?<value>[^"<>]*)"|'(?<value>[^'<>]*)'))+\s*>""",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,Rx);
+    private const string WarpParameter=@"[a-z][a-z0-9_]{0,47}=[A-Za-z0-9_.-]{1,96}";
+    // The 4.3 and 4.4 topics have no "version" in the key. Never infer a
+    // release from this opaque name or pass any of the tracking parameters on.
+    private static readonly Regex WarpAddress=new(
+        @"\Ahttps://act\.mihoyo\.com/puzzle/hkrpg/(?<key>e[0-9]{7,8}[A-Za-z][A-Za-z0-9_]{0,54})/index\.html\?"+
+        @"(?<query>"+WarpParameter+@"(?:&"+WarpParameter+@"){0,15})\z",RegexOptions.None,Rx);
     private const string CompleteDate=@"(?![0-9:：]|\s*[0-9]{1,2}[:：时])";
     private static readonly Regex BannerUpdateTime=new(@"更新(?:开始)?时间[】〓：:\s]*(?<day>"+DatePattern+@")"+CompleteDate,RegexOptions.None,Rx);
     private static readonly Regex BannerWindow=new(
@@ -72,6 +85,62 @@ internal sealed partial class PublicContent
     private static string BannerNames(MatchCollection groups,string kind)=>string.Join('、',groups
         .Where(m=>m.Groups["kind"].Value==kind).SelectMany(m=>m.Groups["name"].Captures)
         .Select(c=>c.Value.Split(['(','（'],2)[0].Trim()).Where(s=>s.Length is >0 and <=35).Distinct().Take(5));
+
+    internal static (string Key,string Version)? WarpTopic(JsonElement cms,List<EventInfo> events)
+    {
+        const string site="https://sr.mihoyo.com/news/";
+        try
+        {
+            if(cms.At("list") is not {ValueKind:JsonValueKind.Array} list||list.GetArrayLength()>30)return null;
+            var rows=list.EnumerateArray().Where(r=>r.ArrayOf("sChanId").Any(c=>
+                c.ValueKind==JsonValueKind.String&&c.GetString()=="257")).ToArray();
+            var articles=rows.ToLookup(r=>site+r.Str("iInfoId"),StringComparer.Ordinal);
+            // WarpCards can replace a group title with individual pool names.
+            // All displayed CMS cards must still point to one release.
+            string? version=null;
+            foreach(var row in events)
+            {
+                if(row.outside||row.feed!="banners"||row.category!="跃迁"||row.link is not {} link||
+                    !link.StartsWith(site,StringComparison.Ordinal))continue;
+                if(!BannerLink(link)||articles[link].Count()!=1)return null;
+                var title=BannerTitle.Match(Plain(articles[link].Single().Str("sTitle")));
+                if(!title.Success||title.Groups["kind"].Value!="活动跃迁")return null;
+                var current=title.Groups["version"].Value;
+                if(version!=null&&version!=current)return null;
+                version=current;
+            }
+            if(version==null)return null;
+            var previews=rows.Where(r=>WarpPreview.Match(Plain(r.Str("sTitle"))).Groups["version"].Value==version).ToArray();
+            if(previews.Length!=1)return null;
+            var preview=previews[0];
+            string url=site+preview.Str("iInfoId"),html=preview.Str("sContent");
+            if(!BannerLink(url)||articles[url].Count()!=1||html.Length is 0 or >160000)return null;
+            string? key=null;
+            foreach(Match anchor in WarpAnchor.Matches(html))
+            {
+                var names=anchor.Groups["attr"].Captures;
+                var values=anchor.Groups["value"].Captures;
+                string? href=null;
+                for(int i=0;i<names.Count;i++)
+                {
+                    if(!names[i].Value.Equals("href",StringComparison.OrdinalIgnoreCase))continue;
+                    if(href!=null)return null;
+                    href=WebUtility.HtmlDecode(values[i].Value);
+                }
+                if(href==null||!href.StartsWith("https://act.mihoyo.com/puzzle/hkrpg/",StringComparison.Ordinal))continue;
+                var topic=WarpAddress.Match(href);
+                if(!topic.Success)return null;
+                var query=topic.Groups["query"].Value.Split('&');
+                if(!query.Contains("game_biz=hkrpg_cn")||query.Count(p=>p.StartsWith("game_biz=",StringComparison.Ordinal))!=1)
+                    return null;
+                var candidate=topic.Groups["key"].Value;
+                if(key!=null&&key!=candidate)return null;
+                key=candidate;
+            }
+            return key==null?null:(key,version);
+        }
+        catch(RegexMatchTimeoutException){return null;}
+    }
 
     internal List<EventInfo> ParseBannerEvents(Product game,JsonElement data,DateTime today)
     {

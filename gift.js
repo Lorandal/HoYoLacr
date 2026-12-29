@@ -112,19 +112,24 @@
    desktop()?.removeEventListener('message',onProbe);
    background=null;
  }
+ function updateFeed(result){
+   const previous=feed?.items||[];
+   if(result){
+     // Keep keyboard focus on the same displayed code after either kind of
+     // refresh. Copy feedback belongs only to the exact original spelling.
+     const ids=new Map(previous.map(row=>[displayCode(row.code),row.id]));
+     for(const row of result.items)row.id=ids.get(displayCode(row.code))||row.id;
+     feed=result;
+     if(feedback&&!feed.items.some(row=>row.id===feedback.id&&row.code===feedback.code))feedback=null;
+   }else feed={status:'error',items:previous,updated:feed?.updated||0};
+   return previous;
+ }
  function completeProbe(key,result){
    endProbe();
    if(current()!==key){sync();return}
    if(opened()&&key===game&&!pending){
-     // Preserve copy feedback and focus for codes which survived a refresh.
      // A poll with identical rows only needs to update the small status line.
-     const previous=feed?.items||[];
-     if(result){
-       const ids=new Map(previous.map(row=>[displayCode(row.code),row.id]));
-       for(const row of result.items)row.id=ids.get(displayCode(row.code))||row.id;
-       feed=result;
-     }else feed={status:'error',items:previous,updated:feed?.updated||0};
-     if(feedback&&!feed.items.some(row=>row.id===feedback.id))feedback=null;
+     const previous=updateFeed(result);
      const stamp=layer.querySelector('.giftHeading [role=status]');
      if(stamp&&previous.length&&JSON.stringify(previous)===JSON.stringify(feed.items))
        stamp.textContent=status();
@@ -158,14 +163,14 @@
    },delay);
  }
  function line(row,now){
-   const expired=!live(row,now),active=!expired&&feedback?.id===row.id?feedback.state:'';
+   const expired=!live(row,now),active=feedback?.id===row.id?feedback.state:'';
    const display=esc(displayCode(row.code));
    const label=active==='done'?'已复制':active==='writing'?'复制中':'复制';
    return '<div class="giftLine'+(expired?' expired':'')+'"><div class="giftMain"><b class="giftCode">'+
      (active==='failed'?esc(row.code):display)+'</b>'+
      (active==='failed'?'<p class="giftHelp" role="alert">自动复制失败，请按 Ctrl+C 手动复制。</p>':'')+
      (row.reward?'<p>'+esc(row.reward)+'</p>':'')+'</div>'+
-     button('giftCopy:'+row.id,label,'giftCopy'+(active==='done'?' copied':''),'aria-label="'+label+' '+display+'"'+(expired?' disabled':''))+
+     button('giftCopy:'+row.id,label,'giftCopy'+(active==='done'?' copied':''),'aria-label="'+label+' '+display+'"')+
      '<div class="giftMeta"><span'+(near(row,now)?' class="ending"':'')+'>'+(expired?'已过期 · ':'')+deadline(row)+'</span></div></div>';
  }
  function results(now){
@@ -209,7 +214,6 @@
    clearTimeout(expiryTimer);
    if(!opened()||!feed)return;
    const now=Date.now(),rows=feed.items;
-   if(feedback&&!rows.some(r=>r.id===feedback.id&&live(r,now)))feedback=null;
    if(layer.querySelectorAll('.giftLine.expired').length!==rows.filter(r=>!live(r,now)).length||
       layer.querySelectorAll('.giftMeta .ending').length!==rows.filter(r=>near(r,now)).length)paint();
    const next=Math.min(...rows.filter(r=>r.expires!==null&&live(r,now)).map(r=>r.expires));
@@ -218,9 +222,7 @@
  function finish(result){
    clearTimeout(requestTimer);
    pending=0;
-   if(result)feed=result;
-   else feed={status:'error',items:feed?.items||[],updated:feed?.updated||0};
-   feedback=null;
+   updateFeed(result);
    paint();expire();remember(game,result);sync();
  }
  function parse(data){
@@ -245,9 +247,9 @@
    endProbe();clearTimeout(requestTimer);
    if(!force){
      clearTimeout(expiryTimer);
-     game=key;feed=null;
+     game=key;feed=null;feedback=null;
    }
-   feedback=null;pending=host?(join||++serial):0;
+   pending=host?(join||++serial):0;
    if(!panel){
      show('gifts');
      host?.addEventListener('message',receive);
@@ -264,17 +266,17 @@
  }
  async function copy(id){
    const row=feed?.items.find(r=>r.id===id);
-   if(!row||!live(row)){expire();return}
-   if(feedback?.state==='writing')return;
-   const attempt=feedback={id,state:'writing'};
+   if(!row||feedback?.state==='writing')return;
+   const attempt=feedback={id,code:row.code,state:'writing'};
+   if(!live(row))expire();
    const control=layer.querySelector('[data-do="giftCopy:'+id+'"]');
    control.textContent='复制中';
+   control.setAttribute('aria-label','复制中 '+displayCode(row.code));
    try{
      await navigator.clipboard.writeText(row.code);
      attempt.state='done';
    }catch{attempt.state='failed'}
    if(feedback!==attempt||!opened())return;
-   if(!live(row)){expire();return}
    paint();
    if(attempt.state==='failed'){
      const code=layer.querySelector('[data-do="giftCopy:'+id+'"]').parentElement.querySelector('.giftCode');

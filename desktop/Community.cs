@@ -391,10 +391,13 @@ internal sealed partial class Community(ICommunityTransport session,string root,
         or "mys:read" or "mys:sign" or "mys:daily" or "mys:dailyMissing" or "mys:connectDaily" or "mys:disconnectDaily"
         or "mys:forums" or "mys:connectForum" or "mys:renewAccount" ||
         (message.Split(':') is ["mys", "forums" or "connectForum", var mask] && ForumCheckin.ValidMask(mask)) ||
+        message.Split(':') is ["mys","daily" or "dailyMissing","hk4e" or "hkrpg" or "nap" or "hyg" or "bh3"]
+            or ["mys","connectDaily","hk4e" or "hkrpg" or "nap"] ||
         Regex.IsMatch(message,@"\Amys:(?:sign:[0-9]{1,2}|(?:daily|read):(?:[0-9]|1[0-9])|select:[01]{1,20})\z");
 
     private void ClearExpired()
     {
+        accountRevision++;
         logged=canRetryRoles=needsSelection=partial=false;
         roles.Clear();
         Unified?.ForgetPc();
@@ -1051,6 +1054,7 @@ internal sealed partial class Community(ICommunityTransport session,string root,
         {
             if(action[1]=="out")
             {
+                accountRevision++;
                 bool complete=true;
                 void Clean(Action clear)
                 {
@@ -1164,8 +1168,11 @@ internal sealed partial class Community(ICommunityTransport session,string root,
                 // for reselection without persisting it or issuing another read.
                 needsSelection=false;result=persisted?"selected":"selectedTemporary";return;
             }
-            int single=action.Length==3?int.Parse(action[2]):-1;
-            var targets=roles.Where((r,i)=>r.Selected&&(single<0||single==i)).ToList();
+            // Events can only request one game. Resolve the current user's
+            // selection here; never accept a UID or role list from the page.
+            var scope=action.Length==3&&char.IsAsciiLetter(action[2][0])?action[2]:null;
+            int single=action.Length==3&&scope==null?int.Parse(action[2]):-1;
+            var targets=roles.Where((r,i)=>r.Selected&&(single<0||single==i)&&(scope==null||r.Game==scope)).ToList();
             bool connecting=action[1]=="connectDaily";
             if(connecting)targets.RemoveAll(r=>RecordGuide.Address(r.Game)==null);
             if(targets.Count==0){result="unselected";return;}
@@ -1181,7 +1188,7 @@ internal sealed partial class Community(ICommunityTransport session,string root,
                     renewNotes=false;
                     if(DailyAuth!="connected"){result="dailyUnavailable";return;}
                     if(HasPc&&!partial)Save();
-                    widgets.Clear();
+                    if(scope==null)widgets.Clear();else widgets.Remove(scope);
                 }
                 catch(OperationCanceledException)when(!ct.IsCancellationRequested){result="dailyCancelled";return;}
                 catch(Exception ex)when(IsFailure(ex)||ex is InvalidOperationException or NotSupportedException)
@@ -1260,7 +1267,8 @@ internal sealed partial class Community(ICommunityTransport session,string root,
                 // a read for any selected role, even the only one in its game.
                 if(DailyAuth=="expired")result="dailySessionExpired";
                 else if(!targets.All(FreshRoleNote))
-                    result=targets.Any(FreshRoleNote)||widgets.Values.Any(w=>!w.fromCache)?"dailySomeData":"dailyNoData";
+                    result=targets.Any(FreshRoleNote)||widgets.Values.Any(w=>!w.fromCache&&(scope==null||scope==w.game))
+                        ?"dailySomeData":"dailyNoData";
             }
             if(daily&&result=="updated"&&targets.Any(r=>r.NoteIssue.Length>0||
                 r.Note is {current:null} or {max:null}||r.Note==null&&r.Basics==null))result="dailyPartial";

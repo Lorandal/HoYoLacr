@@ -7,8 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'Launcher.csproj'
 $source = Join-Path $PSScriptRoot 'NuGet.Config'
-$touchArchive = Join-Path $PSScriptRoot 'Components/TouchUILaunch-v0.6.3-win-x64-standard.zip'
-if ((Get-FileHash -LiteralPath $touchArchive -Algorithm SHA256).Hash -ne '2EA4620F27D9EB192FDA807DA6CD3FB6BAE067AD24007F6DD290C1C23393A14D') { throw 'Unexpected touch component archive.' }
+$touchArchive = Join-Path $PSScriptRoot 'Components/TouchUILaunch-v0.7.0-win-x64-standard.zip'
+if ((Get-FileHash -LiteralPath $touchArchive -Algorithm SHA256).Hash -ne '437F1C434F2C60A138609E363D9EE806A80E63A5E0E272ECFC683A2A0B5CFF65') { throw 'Unexpected touch component archive.' }
 $work = [System.IO.Path]::GetFullPath($BuildDirectory)
 $release = Join-Path $work 'publish'
 $intermediate = Join-Path $work 'obj'
@@ -38,7 +38,7 @@ function Get-LauncherSourceFiles {
     $files = @(
         Get-ChildItem -File -LiteralPath $sourceRoot | Where-Object { $_.Extension -in '.js','.css' -or $_.Name -eq '打开启动器.html' }
         Get-ChildItem -File -LiteralPath (Join-Path $sourceRoot 'assets') | Where-Object { $_.Extension -in '.svg','.png','.jpg','.webp','.webm','.ttf','.otf','.json' }
-        Get-ChildItem -File -LiteralPath (Join-Path $PSScriptRoot 'Components') | Where-Object { $_.Extension -in '.exe','.txt' -or $_.Name -eq 'TouchUILaunch-v0.6.3-win-x64-standard.zip' }
+        Get-ChildItem -File -LiteralPath (Join-Path $PSScriptRoot 'Components') | Where-Object { $_.Extension -in '.exe','.txt' -or $_.Name -eq 'TouchUILaunch-v0.7.0-win-x64-standard.zip' }
         Get-ChildItem -File -LiteralPath $PSScriptRoot | Where-Object { $_.Name -eq 'ArtworkCore.zip' -or $_.Extension -in '.cs','.js','.png','.ico','.json','.csproj','.manifest','.props','.Config','.ps1','.txt' }
     )
     [string[]]$names = $files | ForEach-Object { $_.FullName.Substring($sourceRoot.Length + 1).Replace('\','/') }

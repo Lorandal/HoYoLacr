@@ -96,6 +96,7 @@ internal static class WindowsTrust
     }
 
     internal static bool Publisher(FileStream stream) => SignedBy(stream, "miHoYo Co.,Ltd.");
+    internal static bool OverseasPublisher(FileStream stream) => SignedBy(stream, "COGNOSPHERE PTE. LTD.");
 
     internal static string SystemPowerShellPath =>
         Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");

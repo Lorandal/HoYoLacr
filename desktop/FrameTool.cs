@@ -38,7 +38,7 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
             {
                 GamePath = path, FPSTarget = 120, AutoStart = true, AutoClose = true,
                 StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = "",
-                UseMobileUI = options.Mode == Mode.Both
+                UseMobileUI = options.Mode == Mode.Both, UseHDR = options.KeepHdr
             });
         }
         return JsonSerializer.SerializeToUtf8Bytes(new

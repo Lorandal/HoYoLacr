@@ -51,8 +51,8 @@
     account.expired?'上次登录已失效':roleReadIssue||(canResume()?'未能读取角色':'登录米哈游账号');
   const widgetGame=g=>['hk4e','hkrpg','nap'].includes(g);
   const freshRole=r=>(r.note||r.basics)&&!r.noteError&&!r.fromCache;
-  function partialDailyNotice(){
-    const selected=roles().filter(r=>widgetGame(r.g));
+  function partialDailyNotice(game){
+    const selected=roles().filter(r=>widgetGame(r.g)&&(!game||r.g===game));
     const onlyDefault=!selected.some(freshRole)&&dailyCards(selected).some(r=>r.defaultWidget&&!r.fromCache);
     return onlyDefault?'已登录，仅获取到默认角色的小组件数据':'已登录，部分角色数据未更新';
   }
@@ -144,7 +144,7 @@
   function send(kind){
     if(busy())return;
     if(kind.startsWith('daily'))for(const r of roles()){
-      if(r.fromCache&&dailyTarget(r,kind))r.cacheRequested=true;
+      if((r.fromCache||kind.startsWith('dailyMissing:'))&&dailyTarget(r,kind))r.cacheRequested=true;
     }
     input=kind;host.postMessage('mys:'+kind);
   }
@@ -179,7 +179,7 @@
       '<div class="guestMenu"><b>'+title+'</b>'+loginMethods()+'</div>':
       button(ready()?'manage':retry?'resumeRoles':'login',userFace()+'<span class="rText"><b>'+title+'</b><small>'+text+'</small></span>'+icon('right',18),'idBlock',off());
     return entry+
-      '<div class="rule"></div>'+rowPage('daily','今日动态','','clock')+rowPage('events','版本活动','','calendar')+
+      '<div class="rule"></div>'+rowPage('events','动态活动','','calendar')+
       rowPage('draw','抽卡记录','','star')+rowPage('screenshots','游戏截图','','photo')+rowPage('sign','米游社签到',status,'signMark')+
       '<div class="rule"></div>'+row('prefs','设置','','settings');
   }
@@ -189,7 +189,7 @@
       case 'login':return scanCard();
       case 'logout':return dim('退出米哈游账号','将清除本机启动器里的登录状态和角色选择，不影响抽卡记录和游戏登录。',pair(ready()?'manage':'cancelLogout','取消','signOut','退出登录',busy()),'user');
       case 'manage':return title('米哈游账号')+'<div class="idBlock">'+userFace()+'<div><b>'+esc(alias())+'</b></div></div>'+
-        group('角色与服务',row('roles','管理游戏角色',roles().length+' 个','game','用于今日动态和米游社签到。',off())+
+        group('角色与服务',row('roles','管理游戏角色',roles().length+' 个','game','用于动态活动和米游社签到。',off())+
           row('refreshRoles','重新读取角色',input==='roles'?'读取中':'','reload','',off())+dailyEntry())+
         group('隐私',toggle('mask','隐藏部分 UID',state.masked))+
         '<div class="panelFoot">'+button('logout','退出登录','secondary full',off())+'</div>';
@@ -199,7 +199,7 @@
           button('chooseBoard:'+b.key,gameImg(b.key)+'<span class="rText">'+esc(b.title)+'</span>'+
           '<span class="box">'+(picked.has(b.key)?icon('check',16,2.6):'')+'</span>','row','role="checkbox" aria-checked="'+picked.has(b.key)+'"')
         ).join('')+'</div><div class="panelFoot">'+button('bindBoards',picked.size?'确认选择（'+picked.size+'）':'关闭社区提醒','primary full',off())+'</div>';
-      case 'roles':return title('选择游戏角色')+'<div class="boardTools"><span>用于今日动态和一键签到</span>'+
+      case 'roles':return title('选择游戏角色')+'<div class="boardTools"><span>用于动态活动和一键签到</span>'+
         button('allRoles',chosen.size===account.roles.length?'取消全选':'全选','textBtn',off())+'</div>'+
         '<div class="card libraryList">'+account.roles.map(r=>{
           const on=chosen.has(r.index);
@@ -251,6 +251,7 @@
     // Native login reports the previous session in progress snapshots. The
     // old expiry notice must not be mistaken for the new scan's result.
     if(!scanInput(kind)&&['daily','sign'].includes(state.pane))refresh();
+    else if(!scanInput(kind))updateEventDaily();
   }
   function restoreLoginOrigin(result){
     const origin=loginOrigin;
@@ -264,16 +265,20 @@
     if(scanInput(input))host.postMessage('qr:cancel');
   }
   const needsRead=r=>!r.noteError&&(r.fromCache||!r.note&&!r.basics);
-  const dailyTarget=(r,kind=input)=>r.selected&&(kind==='daily'||kind==='daily:'+r.index||
-    kind==='dailyMissing'&&needsRead(r));
+  const dailyTarget=(r,kind=input)=>r.selected&&(kind==='daily'||kind==='daily:'+r.index||kind==='daily:'+r.g||
+    (kind==='dailyMissing'||kind==='dailyMissing:'+r.g)&&needsRead(r));
+  const eventRoles=()=>roles().filter(r=>r.g===state.eventGame);
+  const connecting=kind=>kind==='connectDaily'||kind.startsWith('connectDaily:');
   let dailyFocus='';
   function dailyAction(v){
-    if(panel||state.pane!=='daily'||!ready()||!roles().length)return;
-    if(v!==undefined&&!roles().some(r=>String(r.index)===v))return;
+    const embedded=state.pane==='events',selected=embedded?eventRoles():roles();
+    if(panel||!embedded&&state.pane!=='daily'||!ready()||!selected.length)return;
+    if(v!==undefined&&!selected.some(r=>String(r.index)===v))return;
     const suffix=v===undefined?'':':'+v;
     dailyFocus=document.activeElement?.dataset?.do==='reloadDaily'+suffix?'reloadDaily'+suffix:'';
     when.daily=Date.now();
-    send('daily'+suffix);
+    send(embedded&&!suffix?'daily:'+state.eventGame:'daily'+suffix);
+    if(embedded)updateEventDaily();
   }
   function action(a,v,trusted){
     if(a==='logout'&&!ready()){
@@ -329,9 +334,11 @@
     }
     if(a==='connectDaily'){
       if(!trusted||v!==undefined||busy()||!ready()||!roles().some(needsAuthorization))return true;
-      if(panel!=='manage'&&(panel||state.pane!=='daily'))return true;
+      const embedded=!panel&&state.pane==='events';
+      if(embedded?!eventRoles().some(needsAuthorization):panel!=='manage'&&(panel||state.pane!=='daily'))return true;
       dailyFocus=!panel&&document.activeElement?.dataset?.do===a?a:'';
-      send(a);
+      send(embedded?a+':'+state.eventGame:a);
+      if(embedded)updateEventDaily();
       return true;
     }
     if(a==='renewAccount'){
@@ -371,8 +378,15 @@
   function autoload(){
     if(!window.lacrGames.initialized||busy()||loading)return;
     if(account.remembered&&!tried&&!ready()&&!account.expired){tried=true;send('roles');return}
-    if(panel||!['sign','daily'].includes(state.pane))return;
+    if(panel||!['sign','daily','events'].includes(state.pane))return;
     if(!ready())return;
+    if(state.pane==='events'){
+      if(page.querySelector('.eventDaily')&&eventRoles().some(r=>needsRead(r)&&!r.cacheRequested)){
+        send('dailyMissing:'+state.eventGame);
+        updateEventDaily();
+      }
+      return;
+    }
     if(state.pane==='sign'){
       if(forumAway&&forumVisit&&!document.hidden){
         const pending=boards().some(b=>b.key===forumVisit&&b.status==='pending')||challengedBoard()?.key===forumVisit;
@@ -415,6 +429,7 @@
       return;
     }
     if(data?.type!=='mys')return;
+    if(Number.isInteger(data.accountRevision)&&data.accountRevision<account.accountRevision)return;
     // A terminal reply releases the launcher even if a closing notification
     // was lost during native startup, cancellation or failure.
     if(dialogShade&&!wishDialog&&!data.busy&&!['state','progress','busy'].includes(data.result))nativeDialog(false);
@@ -448,12 +463,15 @@
     }
     const dailyTop=dailyScroll(next);
     if(!next.logged||next.expired){
-      next.roles=[];next.user=null;next.dailyAuth=undefined;next.widgets=[];dailyFocus='';forgetForum();
+      next.roles=[];next.user=null;next.dailyAuth=undefined;next.widgets=[];dailyFocus='';noteChoices.clear();forgetForum();
     }else{
       // A matching role is not proof that the account stayed the same.
       const changedRoles=next.accountRevision!==account.accountRevision||
         ['ready','empty'].includes(data.result)&&!account.roles.some(old=>next.roles.some(r=>sameRole(r,old)));
-      if(authInput(last)||changedRoles)forgetForum();
+      if(authInput(last)||changedRoles){noteChoices.clear();forgetForum()}
+      else for(const [g,key] of noteChoices){
+        if(!next.roles.some(r=>r.selected&&r.g===g&&(key==='widget'||noteKey(r)===key)))noteChoices.delete(g);
+      }
       next.user=data.user||(authInput(last)||changedRoles?null:account.user);
       if(Array.isArray(data.roles)||authInput(last)){
         next.dailyAuth=data.dailyAuth;
@@ -468,11 +486,12 @@
         const prior=account.roles.find(old=>sameRole(r,old));
         // Re-rendering an unchanged snapshot must not start another refresh.
         const sameReading=prior&&prior.at===r.at&&prior.fromCache===r.fromCache;
-        if(sameReading&&r.fromCache&&prior.cacheRequested)r.cacheRequested=true;
+        if(sameReading&&prior.cacheRequested)r.cacheRequested=true;
         // A widget-only role has no timestamp of its own. A new widget can
         // clear a transport failure without changing the role snapshot.
-        if(r.noteError&&(!r.defaultWidgetOnly||next.widgets?.some(w=>w.game===r.g&&!w.fromCache)))continue;
-        if((sameReading&&prior.localReadError)||(data.result==='network'&&dailyTarget(r,last))){
+        const transportFailure=data.result==='network'&&!Array.isArray(data.roles)&&dailyTarget(r,last);
+        if(!transportFailure&&r.noteError&&(!r.defaultWidgetOnly||next.widgets?.some(w=>w.game===r.g&&!w.fromCache)))continue;
+        if(transportFailure||(sameReading&&prior.localReadError)||(data.result==='network'&&dailyTarget(r,last))){
           r.noteError='本次读取失败，请检查网络后刷新';r.defaultWidgetOnly=false;r.localReadError=true;
         }
       }
@@ -485,7 +504,7 @@
       if(canResume()&&(authInput(last)||last==='roles'||data.result==='roleReadCancelled'||data.result==='roleAccess'))tried=true;
       // Start the auto-read delay after the user has finished with the
       // official page. Taking time to scan must not trigger a second fetch.
-      if(last==='connectDaily'){
+      if(connecting(last)){
         when.daily=Date.now();
         // Closing account management should not trigger unrelated queries.
         if(state.pane==='sign')when.sign=when.boards=when.daily;
@@ -504,19 +523,19 @@
       signLimited:'操作频繁，已停止签到。请稍后刷新状态',
       signForbidden:'签到请求被拒绝，请在米游社确认后刷新状态',
       signAccess:'签到授权失效，请在签到页更新',
-      cancelled:authInput(last)||last==='connectDaily'||last==='renewAccount'?'已取消登录':'已取消操作',
+      cancelled:authInput(last)||connecting(last)||last==='renewAccount'?'已取消登录':'已取消操作',
       accountRenewed:'登录授权已更新',accountSmsCancelled:'已取消手机验证码登录',
       accountSmsUnavailable:'无法打开米哈游通行证登录页，请稍后重试',
       dailyConnected:'登录授权已更新',dailyCancelled:'已取消更新授权',
       dailySessionExpired:ready()?'登录仍有效，请更新便笺授权':'便笺授权不可用，请重新登录',dailyLimited:'登录过于频繁，请稍后再试',
-      dailyNoData:'已登录，未获取到最新便笺',dailySomeData:data.result==='dailySomeData'&&partialDailyNotice(),
+      dailyNoData:'已登录，未获取到最新便笺',dailySomeData:data.result==='dailySomeData'&&partialDailyNotice(last.split(':')[1]),
       dailyChallenge:'请在米游社 App 完成验证，再返回刷新',
       dailyMismatch:'账号不一致，请用当前账号重新扫码',dailyUnavailable:'无法更新登录授权，请稍后重试',
       empty:account.partial?'部分角色未能读取，请稍后重试':'未找到已绑定的国服正式服角色',
       roleAccess:roleReadIssue||noRoleAccess,roleReadCancelled:readCancelled,
       expired:account.expired?'上次登录已失效，请重新登录':'未能确认角色读取权限，请重新读取角色',
       selected:state.pane==='sign'?'':'已保存角色选择',selectedTemporary:'选择已生效，读完全部角色后才能保存',
-      unselected:last==='connectDaily'?'请先选择原神、星穹铁道或绝区零的角色':'请先选择角色',
+      unselected:connecting(last)?'请先选择原神、星穹铁道或绝区零的角色':'请先选择角色',
       out:'已退出登录',outIncomplete:'已退出登录，本机部分登录信息未清除',guest:'请先登录米哈游账号'})[data.result];
     loading=true;
     if(data.result==='ready'||data.result==='empty')when={sign:0,daily:0,boards:0};
@@ -536,13 +555,16 @@
     const saveWarning=!data.busy&&ready()&&data.roleSaveFailed&&
       (data.result==='selectedTemporary'&&!account.partial||
         ['ready','selected','accountRenewed','dailyConnected','dailySomeData','dailyNoData'].includes(data.result));
-    const loginWarning=data.rememberFailed&&!data.busy&&ready()&&(authInput(last)||last==='connectDaily'||last==='renewAccount');
+    const loginWarning=data.rememberFailed&&!data.busy&&ready()&&(authInput(last)||connecting(last)||last==='renewAccount');
     if(saveWarning||loginWarning){
       const warnings=[saveWarning?'角色仍可使用，本次选择未保存':'',loginWarning?'本机未能保存登录状态':''];
       if(data.result==='dailySomeData'||data.result==='dailyNoData')warnings.unshift(message);
       notify(warnings.filter(Boolean).join('。'));
     }else if(message&&(last!=='roles'||manualReply||panel||['sign','daily'].includes(state.pane)))notify(message);
-    if(['sign','daily'].includes(state.pane)||['account','roles','manage','login','forums','prefs'].includes(panel)||authInput(last)||last==='out'){
+    if(state.pane==='events'){
+      updateEventDaily();
+      if(['account','roles','manage','login','prefs'].includes(panel))refresh(true);
+    }else if(['sign','daily'].includes(state.pane)||['account','roles','manage','login','forums','prefs'].includes(panel)||authInput(last)||last==='out'){
       const offsets=[...page.querySelectorAll('.checkRows')].map(el=>el.scrollTop);
       refresh();
       page.querySelectorAll('.checkRows').forEach((el,i)=>{el.scrollTop=offsets[i]||0});
@@ -558,12 +580,13 @@
       }
       dailyFocus='';
     }
-    if(!data.busy&&['state','ready','selected','selectedTemporary','empty','updated'].includes(data.result))autoload();
+    if(!data.busy&&(['state','ready','selected','selectedTemporary','empty','updated'].includes(data.result)||
+      state.pane==='events'&&data.result==='dailyPartial'))autoload();
   }
   function guest(mark){
     const loading=busy();
     if(ready()&&account.roles.length&&!roles().length)
-      return '<div class="signPage">'+empty(mark,'尚未选择角色','所选角色用于今日动态和签到。','roles','选择角色')+roleNotice()+'</div>';
+      return '<div class="signPage">'+empty(mark,'尚未选择角色','所选角色用于动态活动和签到。','roles','选择角色')+roleNotice()+'</div>';
     const retry=ready()||canResume();
     const label=!ready()||loading?guestHeading():account.partial?'部分角色未能读取':'未找到正式服角色';
     const note=loading&&authInput(input)?'请在登录窗口完成验证。':!loading&&roleReadIssue?'请重试或切换登录方式。':
@@ -571,6 +594,8 @@
     if(account.smsAvailable&&(!loading||authInput(input))&&!ready())
       return '<div class="signPage"><section class="empty guestLogin"><span>'+icon(mark,42,1.5)+'</span><h2>'+label+'</h2>'+
         (note?'<p>'+note+'</p>':'')+loginMethods()+'</section></div>';
+    if(!loading&&!retry&&!account.expired&&!roleReadIssue&&state.pane==='events')
+      return '<div class="signPage"><section class="empty">'+button('login','登录米哈游账号','primary')+'</section></div>';
     return '<div class="signPage">'+empty(mark,label,note,loading?'busy':retry?'resumeRoles':'login',
       loading?'正在读取…':retry?'重新读取':'登录米哈游账号')+'</div>';
   }
@@ -638,14 +663,14 @@
       return '<div class="notePrompt">'+status+hint+button('verifyDaily:'+r.index,'验证后刷新','noteRecord',off())+'</div>';
     }
     if(!needsAuthorization(r))return status;
-    const action=button('connectDaily',input==='connectDaily'?'正在更新…':'更新登录授权','noteRecord',
+    const action=button('connectDaily',connecting(input)?'正在更新…':'更新登录授权','noteRecord',
       'aria-label="更新登录授权，'+esc(games[r.g].name)+'" '+off());
     return '<div class="notePrompt">'+status+'<p class="noteMessage">'+upgradeHint+'</p>'+action+'</div>';
   }
   const hasCurrent=d=>Number.isSafeInteger(d.current)&&d.current>=0;
   const hasLimit=d=>Number.isSafeInteger(d.max)&&d.max>0;
   const partialNote=d=>d&&(!hasCurrent(d)||!hasLimit(d));
-  function dailyContent(r){
+  function dailyContent(r,embedded=false){
     const d=r.note,b=r.basics;
     if(!d&&!b)return '';
     const rows='<div class="noteRows">'+(b||d).rows.map(([l,t])=>{
@@ -664,7 +689,7 @@
     }
     const overCap=r.g==='bh3'&&d.current>d.max;
     const details=[];
-    if(source)details.push(source);
+    if(source&&(!embedded||r.defaultWidget||d.widget))details.push(source);
     if(overCap)details.push('自然恢复上限 '+d.max);
     if(prior)details.push(prior);
     else if(!overCap&&!r.noteError){
@@ -672,13 +697,13 @@
       else if(d.seconds&&r.at)details.push('回满时间 '+new Date(r.at+d.seconds*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}));
       else details.push('暂无恢复时间');
     }
-    return `<div class="power"><div>${label}<strong>${d.current}${overCap?'':'<small> / '+d.max+'</small>'}</strong></div>
+    return `<div class="power"${embedded&&source?' title="'+esc(source)+'"':''}><div>${label}<strong>${d.current}${overCap?'':'<small> / '+d.max+'</small>'}</strong></div>
       <div class="track"><i style="width:${Math.min(100,d.current*100/d.max)}%"></i></div>
       ${details.length?'<span>'+icon(overCap?'info':'clock',15)+details.join(' · ')+'</span>':''}</div>${rows}`;
   }
   // A default widget has no verified role identity. Keep it out of account.roles,
   // including the selection, check-in count, auto-refresh and role cache.
-  function dailyCards(selected){
+  function dailyCards(selected,embedded=false){
     const cards=selected.slice();
     if(!Array.isArray(account.widgets)||account.dailyAuth==='mismatch')return cards;
     const seen=new Set();
@@ -688,23 +713,132 @@
       const matching=selected.filter(r=>r.g===w.game);
       if(!matching.length)continue;
       seen.add(w.game);
-      const card={defaultWidget:true,g:w.game,note:w.note,at:w.at,fromCache:w.fromCache};
+      const card={defaultWidget:true,g:w.game,note:w.note,at:w.at,fromCache:w.fromCache,issues:[]};
       cards.splice(cards.indexOf(matching.at(-1))+1,0,card);
       for(const r of matching){
-        // Hide only redundant notices. Keep every actual failure, action and
-        // verified snapshot on its own role, never on the anonymous reading.
-        if(r.note||r.basics||needsAuthorization(r)||r.noteAction==='verify')continue;
-        if(!r.defaultWidgetOnly&&(r.noteError||matching.length>1))continue;
-        if(matching.length===1)card.index=r.index;
+        // Only the visual shell is shared. A verified reading (even a cached
+        // one) stays on its own card; a failure belongs to the selected role.
+        if(r.note||r.basics)continue;
+        if(needsAuthorization(r)||r.noteAction==='verify'||r.noteError&&!r.defaultWidgetOnly||
+            matching.length>1&&(!r.defaultWidgetOnly||embedded))card.issues.push(r);
+        else if(matching.length===1)card.index=r.index;
         cards.splice(cards.indexOf(r),1);
       }
     }
     return cards;
   }
+  function noteIdentity(r){
+    return '<span class="noteIdentity">'+(r.defaultWidget?'米游社小组件 · 默认角色':
+      '<bdi dir="auto">'+esc(r.nick)+'</bdi><bdi dir="ltr">'+esc(maskId(r.uid))+'</bdi>')+'</span>';
+  }
+  function noteReload(r){
+    if(r.index===undefined)return '';
+    const retry=r.defaultWidget?'重新读取'+games[r.g].name+'动态':'刷新'+games[r.g].name+'（'+r.nick+'）的便笺';
+    return button('reloadDaily:'+r.index,icon('reload',18),'noteReload',
+      'aria-label="'+esc(retry)+'" title="'+(r.defaultWidget?'重新读取此游戏':'仅刷新此角色')+'" '+off());
+  }
+  function noteStatus(r){
+    const pending=dailyTarget(r)?(r.g==='hyg'?'正在读取角色基础资料…':'正在读取实时便笺…'):'尚未读取，请点「刷新」';
+    return dailyStatus(r.noteError||pending,r);
+  }
+  function dailyCard(r,embedded=false,hidden=false,issue=-1){
+    const content=dailyContent(r,embedded);
+    const reading='<div class="noteImg">'+(embedded?'':dailyCover(r.g))+noteReload(r)+
+      '<div class="noteName">'+(embedded?'':'<b>'+games[r.g].name+'</b>')+noteIdentity(r)+'</div></div>'+
+      content+(r.noteError||!content?noteStatus(r):'');
+    const grouped=r.issues?.length>0;
+    const separate=embedded&&r.issues?.length>1;
+    const body=grouped?'<section class="defaultWidget"'+(separate&&issue!==-1?' hidden':'')+'>'+reading+'</section>'+
+      r.issues.map((role,i)=>'<section class="noteRoleIssue"'+(separate&&issue!==i?' hidden':'')+'>'+noteIdentity(role)+noteReload(role)+
+        noteStatus(role)+'</section>').join(''):reading;
+    const actions=embedded?'':'<div class="noteBottom">'+button('events:'+r.g,'查看活动'+icon('right',14),'textBtn')+
+      button('playGame:'+r.g,esc(window.lacrGames.playLabel?.(r.g)||'启动游戏')+icon('arrow',16),'textBtn',
+        window.lacrGames.playAttributes?.(r.g)??(window.lacrGames.playDisabled?.(r.g)?'disabled':''))+'</div>';
+    return '<article class="note '+r.g+(grouped?' groupedWidget':r.defaultWidget?' defaultWidget':'')+'"'+(hidden?' hidden':'')+'>'+body+actions+'</article>';
+  }
+  // This only changes the visible note, never the host's selected roles.
+  // Remember an identity instead of its transient position in a response.
+  const noteChoices=new Map();
+  const noteKey=r=>r.defaultWidget?'widget':JSON.stringify([r.g,r.region,r.uid]);
+  function noteOptions(cards){
+    return cards.flatMap((r,card)=>[{role:r,card,issue:-1},...(r.issues?.length>1?
+      r.issues.map((role,issue)=>({role,card,issue})):[])]);
+  }
+  function noteSelector(options,active){
+    if(options.length<2)return '';
+    const labels=options.map(({role:r})=>r.defaultWidget?'默认角色（米游社小组件）':
+      [r.nick,r.region,maskId(r.uid)].filter(Boolean).join(' · '));
+    return '<label class="notePicker"><span aria-hidden="true">切换角色'+icon('down',14)+'</span>'+
+      '<select class="noteChoice" aria-label="切换角色" title="切换角色">'+
+      labels.map((label,i)=>{
+        const group=options.filter((_,j)=>labels[j]===label);
+        const ordinal=1+group.filter(x=>noteKey(x.role)<noteKey(options[i].role)).length;
+        return '<option value="'+i+'"'+(i===active?' selected':'')+'>'+
+          (group.length>1?'#'+ordinal+' ':'')+esc(label)+'</option>';
+      }).join('')+'</select></label>';
+  }
+  document.addEventListener('change',({target})=>{
+    if(state.pane!=='events'||panel||!ready()||!target.matches?.('.eventDailyHead select.noteChoice')||
+      !page.contains(target))return;
+    const next=noteOptions(dailyCards(eventRoles(),true))[target.selectedIndex];
+    if(!next)return;
+    const area=target.closest('.eventDaily'),notes=area.querySelectorAll('.eventDailyBody>.note');
+    if(!notes[next.card])return;
+    noteChoices.set(state.eventGame,noteKey(next.role));
+    notes.forEach((n,i)=>n.hidden=i!==next.card);
+    const current=notes[next.card],issues=current.querySelectorAll('.noteRoleIssue');
+    if(issues.length>1){
+      current.querySelector('.defaultWidget').hidden=next.issue!==-1;
+      issues.forEach((n,i)=>n.hidden=i!==next.issue);
+    }
+    area.querySelector('.eventDailyBody').scrollTop=0;
+  });
+  function eventDaily(g){
+    resetForNewDay();
+    const selected=roles().filter(r=>r.g===g);
+    const manage=ready()&&selected.length?button('roles','管理角色'+icon('right',14),'textBtn',off()):'';
+    const reload=ready()&&selected.length?button('reloadDaily',icon('reload',16)+'刷新','textBtn',
+      'aria-label="刷新便笺" '+off()):'';
+    let body,selector='';
+    if(!ready()||!account.roles.length)body=guest('clock');
+    else if(!selected.length){
+      const available=account.roles.some(r=>r.g===g);
+      body='<div class="signPage">'+empty('clock',available?'尚未选择当前游戏的角色':'未找到当前游戏的正式服角色',
+        '',available?'roles':'refreshRoles',available?'选择角色':'重新读取角色')+roleNotice()+'</div>';
+    }else{
+      const unverified=account.dailyAuth==='unavailable'&&selected.some(r=>widgetGame(r.g)&&r.noteError);
+      const cards=dailyCards(selected,true),options=noteOptions(cards);
+      const active=Math.max(0,options.findIndex(o=>noteKey(o.role)===noteChoices.get(g)));
+      const {card,issue}=options[active];
+      selector=noteSelector(options,active);
+      body=roleNotice(unverified)+cards.map((r,i)=>dailyCard(r,true,i!==card,i===card?issue:-1)).join('');
+    }
+    return '<div class="eventTools eventDailyHead"><h2>便笺</h2>'+selector+manage+reload+'</div>'+
+      '<div class="eventDailyBody eventDailyCards" aria-busy="'+!!busy()+'">'+body+'</div>';
+  }
+  // Public events and account replies arrive independently. Only patch the
+  // local note area so calendar focus, filters and scroll stay untouched.
+  function updateEventDaily(){
+    if(state.pane!=='events')return;
+    const area=page.querySelector('.eventDaily');
+    if(!area)return;
+    const top=area.querySelector('.eventDailyBody')?.scrollTop||0;
+    const choosing=area.querySelector('.noteChoice')===document.activeElement;
+    const active=area.contains(document.activeElement)?document.activeElement.dataset.do:'';
+    if(active)dailyFocus=active;
+    area.innerHTML=eventDaily(state.eventGame);
+    area.querySelector('.eventDailyBody').scrollTop=top;
+    if(choosing&&!panel)area.querySelector('.noteChoice')?.focus({preventScroll:true});
+    if(!panel&&!busy()&&dailyFocus&&document.activeElement===document.body){
+      const target=area.querySelector('[data-do="'+CSS.escape(dailyFocus)+'"]:enabled')||
+        area.querySelector('[data-do=reloadDaily]:enabled,[data-do=roles]:enabled,[data-do=login]:enabled');
+      target?.focus({preventScroll:true});
+    }
+  }
   function daily(){
     if(!ready()||!roles().length)return guest('clock');
     const selected=roles(),cards=dailyCards(selected),latest=Math.max(...cards.map(r=>r.at||0));
-    const failed=cards.filter(r=>r.noteError).length,cached=cards.filter(r=>r.fromCache).length;
+    const failed=cards.filter(r=>r.noteError||r.issues?.length).length,cached=cards.filter(r=>r.fromCache).length;
     const fallback=cards.some(r=>r.defaultWidget&&!r.fromCache);
     const summary=input==='connectDaily'?'正在更新登录授权…':input.startsWith('daily')?'正在读取…':
       fallback&&failed?(selected.some(freshRole)?'部分角色未更新，含默认角色的小组件数据':'仅有默认角色的小组件数据'):
@@ -720,19 +854,7 @@
        signProgressButton(selected)+
        button('signAll',signed()===selected.length?'已全部签到':input==='sign'?'签到中…':'一键签到（已选 '+selected.length+' 个角色）',
          'primary',busy()||signed()===selected.length?'disabled':'')}</div></div>${roleNotice(unverified)}
-     <div class="dailyGrid">${cards.map(r=>{
-       const content=dailyContent(r);
-       const pending=dailyTarget(r)?(r.g==='hyg'?'正在读取角色基础资料…':'正在读取实时便笺…'):'尚未读取，请点「刷新」';
-       const identity=r.defaultWidget?'米游社小组件 · 默认角色':
-         '<bdi dir="auto">'+esc(r.nick)+'</bdi><bdi dir="ltr">'+esc(maskId(r.uid))+'</bdi>';
-       const retry=r.defaultWidget?'重新读取'+games[r.g].name+'动态':'刷新'+games[r.g].name+'，'+r.nick+'的今日动态';
-       const refreshRole=r.index===undefined?'':button('reloadDaily:'+r.index,icon('reload',18),'noteReload',
-         'aria-label="'+esc(retry)+'" title="'+(r.defaultWidget?'重新读取此游戏':'仅刷新此角色')+'" '+off());
-       return `<article class="note ${r.g}${r.defaultWidget?' defaultWidget':''}"><div class="noteImg">${dailyCover(r.g)}${refreshRole}<div class="noteName"><b>${games[r.g].name}</b><span class="noteIdentity">${identity}</span></div></div>
-        ${content}${r.noteError||!content?dailyStatus(r.noteError||pending,r):''}
-        <div class="noteBottom">${button('events:'+r.g,'查看活动'+icon('right',14),'textBtn')+
-          button('playGame:'+r.g,esc(window.lacrGames.playLabel?.(r.g)||'启动游戏')+icon('arrow',16),'textBtn',window.lacrGames.playAttributes?.(r.g)??(window.lacrGames.playDisabled?.(r.g)?'disabled':''))}</div></article>`
-     }).join('')}</div></div>`;
+     <div class="dailyGrid">${cards.map(r=>dailyCard(r)).join('')}</div></div>`;
   }
   host.addEventListener('message',e=>receive(e.data));
   function resetForNewDay(){
@@ -740,6 +862,7 @@
     if(account.day&&account.day!==today){
       account.day=today;
       account.widgets=[];
+      noteChoices.clear();
       if(account.forum){account.forum.state='unknown';account.forum.code='';for(const b of boardList()){b.status='unknown';b.code=''}}
       for(const role of account.roles){
         role.status='unknown';role.error='';role.signAction='';role.noteError='';role.noteAction='';role.localReadError=false;
@@ -754,10 +877,11 @@
   function onPage(){
     const changed=resetForNewDay();
     clearTimeout(dayTimer);
-    if(ready()&&(['sign','daily'].includes(state.pane)||panel==='account')){
+    if(ready()&&(['sign','daily','events'].includes(state.pane)||panel==='account')){
       const now=Date.now()+28800000;
       dayTimer=setTimeout(()=>{if(!document.hidden)onPage()},86400000-now%86400000+250);
-      if(changed){refresh();return}
+      if(changed&&state.pane==='events')updateEventDaily();
+      else if(changed){refresh();return}
     }
     if(!loading)queueMicrotask(autoload);
   }
@@ -765,5 +889,5 @@
   window.addEventListener('blur',leaveForum);
   window.addEventListener('focus',onPage);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)leaveForum();else onPage()});
-  window.mys={action,panelFor,checkin,daily,userFace,onPage,ready,cancelScan,accountAccess};
+  window.mys={action,panelFor,checkin,daily,eventDaily,userFace,onPage,ready,cancelScan,accountAccess};
 })();

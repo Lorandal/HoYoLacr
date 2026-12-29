@@ -16,6 +16,9 @@ internal sealed class LauncherUpdates : IDisposable
     private readonly Version installed;
     private readonly ReleaseFeed feed;
     private readonly FontOrigin fontOrigin;
+    private readonly Func<bool>? systemFonts;
+    private bool useSystemFonts;
+    private bool FontsReady => pinned!=null || useSystemFonts;
     private readonly Action artworkReady;
     private ResourceCatalog? catalog;
     private readonly CancellationTokenSource lifetime=new();
@@ -31,7 +34,8 @@ internal sealed class LauncherUpdates : IDisposable
     private string resourceMessage="";
 
     internal LauncherUpdates(string root,Version installed,Action<object> send,Action<ResourcePack> attach,
-        Func<bool> canRestart,Action exit,ReleaseFeed? client=null,FontOrigin? origin=null,Action? artworkReady=null)
+        Func<bool> canRestart,Action exit,ReleaseFeed? client=null,FontOrigin? origin=null,Action? artworkReady=null,
+        Func<bool>? systemFonts=null)
     {
         this.root=root;
         this.installed=installed;
@@ -45,6 +49,7 @@ internal sealed class LauncherUpdates : IDisposable
         feed=client??new();
         fontOrigin=origin??new();
         this.artworkReady=artworkReady??(()=>{});
+        this.systemFonts=systemFonts;
         try
         {
             if(new FileInfo(sourceFile) is {Exists:true,Length:6} file &&
@@ -66,7 +71,7 @@ internal sealed class LauncherUpdates : IDisposable
         if(started){Notify();return;}
         started=true;
         _=Check();
-        if(!preparing&&(pinned==null||catalog==null))_=Prepare();
+        if(!preparing&&(!FontsReady||catalog==null))_=Prepare();
         else Notify();
     }
     internal void Reconnect()
@@ -90,7 +95,7 @@ internal sealed class LauncherUpdates : IDisposable
         if(disposed||!started||installing)return;
         switch(command)
         {
-            case "appUpdate:resources" when !preparing&&(pinned==null||catalog==null):_=Prepare(refresh:true);return;
+            case "appUpdate:resources" when !preparing&&(!FontsReady||catalog==null):_=Prepare(refresh:true);return;
             case "appUpdate:cancel" when transfer!=null:transfer.Cancel();return;
             case "appUpdate:source:gitlab" or "appUpdate:source:github" when !checking && transfer==null:
                 SetSource(command["appUpdate:source:".Length..]);return;
@@ -146,7 +151,7 @@ internal sealed class LauncherUpdates : IDisposable
 
     private async Task Prepare(bool diskOnly=false,bool refresh=false)
     {
-        if(disposed||preparing||pinned!=null&&catalog!=null)return;
+        if(disposed||preparing||FontsReady&&catalog!=null)return;
         preparing=true;
         var ct=lifetime.Token;
         ResourcePack? opened=null;
@@ -155,26 +160,34 @@ internal sealed class LauncherUpdates : IDisposable
         {
             if(!diskOnly){resource="fetching";Notify();}
             var version=installed.ToString(4);
-            if(pinned==null)
+            if(!FontsReady)
             {
                 opened=await ResourcePack.Open(resources,ct)??await InstalledFonts(resources,ct);
                 ct.ThrowIfCancellationRequested();
                 if(opened!=null){attach(opened);pinned=opened;opened=null;}
+                else if(systemFonts!=null)
+                {
+                    // Only a complete, usable family substitutes for the font
+                    // download. A probe failure must not break the artwork feed.
+                    try { useSystemFonts=await Task.Run(systemFonts,ct); }
+                    catch(Exception) when(!ct.IsCancellationRequested) { useSystemFonts=false; }
+                    ct.ThrowIfCancellationRequested();
+                }
             }
             if(catalog==null)
             {
                 var saved=await Task.Run(()=>ResourceCatalog.Cached(feed,resources,version,ct),ct);
                 if(saved!=null)UseCatalog(saved,ct);
             }
-            if(!started&&diskOnly&&(catalog==null||pinned==null))return;
+            if(!started&&diskOnly&&(catalog==null||!FontsReady))return;
             // Share an in-flight check on startup, reconnect and source changes.
             // A manual retry explicitly reads the installed tag again.
             ReleaseIndex? index=null;
-            if(!refresh&&(catalog==null||pinned==null)&&latest is {IsFaulted:false,IsCanceled:false} task)
+            if(!refresh&&(catalog==null||!FontsReady)&&latest is {IsFaulted:false,IsCanceled:false} task)
             {
                 try{index=await task;}catch(Exception) when(!ct.IsCancellationRequested){}
             }
-            if(catalog==null||refresh||pinned==null&&index?.Version==version&&
+            if(catalog==null||refresh||!FontsReady&&index?.Version==version&&
                 (index.Resources.Sha256!=catalog.Digest||index.Backup!=catalog.Backup))
             {
                 resource="fetching";Notify();
@@ -190,7 +203,7 @@ internal sealed class LauncherUpdates : IDisposable
                     UseCatalog(current,ct);
                 }
             }
-            if(pinned==null)
+            if(!FontsReady)
             {
                 resource="fetching";Notify();
                 var current=catalog!;
@@ -228,7 +241,7 @@ internal sealed class LauncherUpdates : IDisposable
                 FontContentException or InvalidDataException or CryptographicException=>"校验失败，请切换更新源后重试。",
                 _=>"请检查网络连接或切换更新源后重试。"
             };
-            resourceMessage=(pinned!=null?"字库可用，但图鉴图片列表加载失败。":catalog!=null?
+            resourceMessage=(FontsReady?"字库可用，但图鉴图片列表加载失败。":catalog!=null?
                 "图鉴图片列表已加载，中文暂用系统字体。":"")+reason;
         }
         finally

@@ -381,10 +381,27 @@ internal sealed class OfficialHistory
         throw failure??new HistoryIssue("noPage");
     }
 
+    // This public statistics page identifies the game, not an authorized
+    // record request. Only recognize its literal clipboard forms. Never add
+    // the event host to the record reader or scan for it in game caches.
+    private static bool NapStatisticsPage(string link)
+    {
+        const string basic="https://act.mihoyo.com/zzz/event/gacha-record/index.html?game_biz=nap_cn";
+        const string view=basic+"&mhy_auth_required=1&mhy_presentation_style=fullscreen";
+        if(link==basic)return true;
+        if(!link.StartsWith(view,StringComparison.Ordinal))return false;
+        var suffix=link.AsSpan(view.Length);
+        foreach(var field in new[]{"&utm_source=media","&utm_medium=mys","&utm_campaign=icon"})
+            if(suffix.StartsWith(field,StringComparison.Ordinal))suffix=suffix[field.Length..];
+        return suffix.IsEmpty;
+    }
+
     internal Task<PullExchange.PullBatch> FromOfficialPage(string link,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Fetch(Parse(link.Trim())??throw new HistoryIssue("wrongPage"),ct);
+        link=link.Trim();
+        if(key=="nap"&&NapStatisticsPage(link))throw new HistoryIssue("napStatistics");
+        return Fetch(Parse(link)??throw new HistoryIssue("wrongPage"),ct);
     }
 
     // The account service returns a short-lived value, not a URL. The only

@@ -51,20 +51,21 @@
       '<span role="status">'+count+'</span></div><div class="shotTools">'+tools+'</div>';
   }
   function empty(){
-    const locate=album?.state==='uninstalled'&&!album.custom&&!state.available.has(game);
+    const locate=album?.state==='uninstalled'&&!album.custom&&!(window.lacrGames?.hasChina?.(game)??state.available.has(game));
+    const other=locate&&window.lacrGames?.isChina?.(game)===false;
     const [label,note]=({
       preview:['请在桌面版查看截图','预览版不读取本机图片。'],
       empty:['还没有游戏截图','在游戏内保存截图后，点击「刷新」。'],
       missing:album?.custom?['原截图文件夹不存在','请选择其他文件夹，或恢复自动识别。']:
         ['未找到截图文件夹','在游戏内保存截图后，点击「刷新」。'],
-      uninstalled:locate?['未找到'+games[game].name+'正式服','也可直接选择截图文件夹。']:
+      uninstalled:locate?[other?'未找到《'+games[game].name+'》国服':'未找到'+games[game].name+'正式服','也可直接选择截图文件夹。']:
         ['无法确认游戏位置',state.update.has(game)?'请在米哈游启动器中更新游戏，或直接选择截图文件夹。':'请选择截图文件夹，或在「启动设置」中更改游戏位置。'],
       denied:['无法读取截图文件夹','请检查文件夹的读取权限，再点击「刷新」。'],
       error:['截图加载失败','点击「刷新」重试。']
     })[album?.state]||['正在读取截图',''];
     return '<div class="shotEmpty" role="status"><div class="shotArt">'+mark('photo',46)+'</div><h2>'+label+'</h2><p>'+note+'</p>'+
       (album&&album.state!=='preview'?'<div class="shotTools">'+
-        (locate?tool('locateGame:'+game,'folder','定位游戏','shotAccent',window.lacrGames?.playDisabled(game)):'')+
+        (locate?tool('locateGame:'+game,'folder',other?'定位国服游戏':'定位游戏','shotAccent',window.lacrGames?.playDisabled(game)||state.running?.has(game)):'')+
         tool('shotChoose','folderAdd',album.custom?'更改截图文件夹':'选择截图文件夹',locate?'':'shotAccent')+'</div>':'')+'</div>';
   }
   function grid(){

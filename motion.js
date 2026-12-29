@@ -153,6 +153,44 @@ const motion=(()=>{
     if(!animation)plate.remove();
     else animation.onfinish=animation.oncancel=()=>plate.remove();
   }
+  function poolPosition(before=false){
+    if(state.pane!=='draw'||document.hidden)return;
+    const tab=page.querySelector('.logGroup .poolTabs>.poolTab.on'),ink=tab?.querySelector('.poolInk');
+    if(!ink)return;
+    const index=Number(tab.dataset.do.split(':')[1]);
+    // The action updates state before replacing the previous tab's DOM.
+    if(before&&index===state.pool&&!ink.getAnimations().some(active))return;
+    // Capture the painted selection, including an unfinished slide. All
+    // distances are local to the tab group, independent of page scale/scroll.
+    const tabs=tab.parentElement,box=tabs.getBoundingClientRect(),line=ink.getBoundingClientRect();
+    if(!box.width||!line.width)return;
+    const scale=tabs.offsetWidth/box.width;
+    const nodes=[ink,page.querySelector('.logGroup>:is(.vertical,.noPlot,.ledgerStrip,.plot,.tableRows)'),
+      page.querySelector('.poolSummary .readings')];
+    return {game:state.record,title:page.querySelector('.heroTitle')?.textContent,
+      index,nodes,
+      center:(line.left+line.width/2-box.left)*scale,width:line.width*scale,
+      animations:nodes.map(el=>el?.getAnimations().find(a=>managed.has(a)&&active(a)))};
+  }
+  function movePool(from){
+    if(!from||reduce.matches||!pointer)return;
+    const to=poolPosition();
+    if(!to||from.game!==to.game||from.title!==to.title||to.index!==state.pool)return;
+    if(from.index===to.index){
+      // An asynchronous ledger refresh may replace the strip during a slide.
+      from.animations.forEach((a,i)=>{if(a&&to.nodes[i]&&active(a))a.effect.target=to.nodes[i]});
+      return;
+    }
+    const [ink,records,readings]=to.nodes,dir=Math.sign(to.index-from.index);
+    const quick=!!from.animations[0];
+    from.animations.forEach(a=>a?.cancel());
+    move(ink,[{translate:(from.center-to.center)+'px 0',scale:(from.width/to.width)+' 1'},
+      {translate:'0 0',scale:'1 1'}],quick?145:185);
+    for(const el of [records,readings]){
+      const dx=dir*(el===records?8:5)*(quick ? .5 : 1);
+      move(el,[{translate:dx+'px 0',opacity:quick ? .94 : .82},{translate:'0 0',opacity:1}],quick?110:155);
+    }
+  }
   function beforeRefresh(){
     if(!pointer||reduce.matches)return null;
     const checked=new Map();
@@ -163,7 +201,8 @@ const motion=(()=>{
         color:getComputedStyle(node).backgroundColor,thumb:getComputedStyle(node,'::after').transform});
     }
     const tab=page.querySelector('.segments .on'), details=layer.querySelector('.pathDetail');
-    return {checked,tab:segmentPosition(tab),details:!!details};
+    return {checked,tab:segmentPosition(tab),scope:segmentPosition(page.querySelector('.eventKinds .on')),
+      details:!!details,pool:poolPosition(true)};
   }
   function afterRefresh(prev){
     if(!prev)return;
@@ -182,6 +221,8 @@ const motion=(()=>{
     }
     if(!prev.details)move(layer.querySelector('.pathDetail'),[{opacity:.1,transform:'translateY(-6px)'},{opacity:1,transform:'none'}],175);
     moveSegment(page.querySelector('.segments .on'),prev.tab);
+    moveSegment(page.querySelector('.eventKinds .on'),prev.scope);
+    movePool(prev.pool);
   }
   return {get keyboard(){return !pointer},move,track,slidePlate,panelIn,panelOut,pageIn,enterRows,beforeRefresh,afterRefresh,reduce};
 })();

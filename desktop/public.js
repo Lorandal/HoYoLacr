@@ -36,6 +36,7 @@
   function update(){
     syncVideoButton();
     syncNewsRetry();
+    tick();
     if(!window.lacrGames?.initialized)return;
     const g=state.g;
     clearTimeout(pending);
@@ -251,11 +252,11 @@
       const unavailable=new Map();
       if(data.gameOffline)unavailable.set('game','游戏公告');
       if(data.communityOffline)unavailable.set('community','社区活动');
-      if(data.bannersOffline)unavailable.set('banners',g==='hkrpg'?'跃迁公告':'调频公告');
+      if(data.bannersOffline)unavailable.set('banners',poolLabels[g]+'公告');
       const missing=[...unavailable.values()].join('、');
       if(missing&&data.events){
         // Only retain entries for the feed that failed. Identical titles can recur.
-        const identity=item=>JSON.stringify([item.title,item.start,!!item.outside]);
+        const identity=item=>JSON.stringify([item.title,item.category==='星海唤舟'?item.start.slice(0,10):item.start,item.end,!!item.outside]);
         const exists=new Set(list.map(identity));
         for(const item of old){
           const key=identity(item);
@@ -317,11 +318,6 @@
       }
       return true;
     }
-    if(a==='event'){
-      state.eventSelected=rows.get(state.eventGame)?.list[Number(v)];
-      if(state.eventSelected)show('event');
-      return true;
-    }
     return false;
   }
   // The widest official event illustrations place the character and equipment
@@ -333,17 +329,31 @@
   function panelFor(type){
     if(type==='backgrounds')return gallery(state.g);
     if(type==='eventChooser')return chooseGame(false,eventGames);
-    if(type!=='event'||!state.eventSelected)return null;
-    const g=state.eventGame,e=state.eventSelected;
-    const label=[e.outside?'社区活动':'游戏活动',eventCategory(e.category)].filter(Boolean).join(' · ');
-    const start=e.startNote?stamp(Date.parse(e.start))+' '+esc(e.startNote):display(Date.parse(e.start));
-    const source=eventSource(e.link)?'<a class="primary" href="'+esc(e.link)+'" target="_blank" rel="noopener noreferrer">查看原文'+icon('out',16)+'</a>':'';
-    const controls=source?'<div class="pair">'+button('dismiss','返回','secondary')+source+'</div>':
-      e.outside?button('dismiss','返回','secondary full'):'<div class="pair">'+button('dismiss','返回','secondary')+
-      button('playGame:'+g,window.lacrGames.playLabel(g),'primary',window.lacrGames.playAttributes?.(g)??(window.lacrGames.playDisabled(g)?'disabled':''))+'</div>';
-    return '<div class="modal eventModal">'+(e.image?'<img class="eventBanner" src="'+esc(e.image)+'" alt="">':img(g+'.webp','eventBanner'))+
-      '<h2>'+esc(e.title)+'</h2><p class="eventMeta">'+games[g].name+' · '+label+'<br>'+start+' – '+display(Date.parse(e.end))+
-      '（北京时间）</p>'+(e.text?'<p class="excerpt">'+esc(e.text)+'</p>':'')+controls+'</div>';
+    return null;
+  }
+  function poolContent(e){
+    // Leave the full announcement in the tooltip and in the link's accessible name.
+    let title=e.title;
+    if(e.category==='祈愿')title=/^「([^「」]+)」\s*祈愿(?:：|$)/.exec(title)?.[1]||title;
+    else if(e.category==='补给')title=title.split('丨')[0].trim()||title;
+    else if(/^(跃迁|调频)$/.test(e.category)&&title.includes(' · '))title=title.split(' · ').at(-1)||title;
+    return '<b class="poolName" title="'+esc(e.title)+'">'+esc(title)+'</b>'
+  }
+  // Repaint only the timer text. Rebuild at an actual status boundary to
+  // reapply the current filter. A hidden page never keeps a ticking interval.
+  let clockTimer=0,changeAt=Infinity;
+  function tick(){
+    clearTimeout(clockTimer);
+    if(state.pane!=='events'||document.hidden||!page.querySelector('.eventBoard'))return;
+    const now=Date.now();
+    if(now>=changeAt&&!panel){refresh();return}
+    for(const n of page.querySelectorAll('.eventBoard .until[data-end]')){
+      const begin=+n.dataset.begin,end=+n.dataset.end;
+      const value=eventClock(begin,end,now,!!n.dataset.afterUpdate);
+      if(n.textContent!==value)n.textContent=value;
+      n.classList.toggle('soon',now>=begin&&now<end&&end-now<=172800000)
+    }
+    clockTimer=setTimeout(tick,1010-now%1000);
   }
   function events(){
     const g=state.eventGame,t=state.eventTab||0,record=rows.get(g),now=Date.now(),today=day(now);
@@ -352,31 +362,58 @@
     const when=record?.offline?(record.at?'更新失败，上次更新于 '+display(record.at)+'（北京时间）':'日程更新失败'):missing?missing+'更新失败':'';
     const loading=!record||record.pending;
     const list=(record?.list||[]).map((o,i)=>({...o,i,begin:Date.parse(o.start),finish:Date.parse(o.end)}))
-      .filter(o=>day(o.begin)<=today+13&&day(o.finish)>=today-4&&matchesScope(o.outside))
-      .filter(o=>!t||(t===1?o.begin<=now&&o.finish>now:o.begin>now));
+      .filter(o=>o.begin<o.finish&&day(o.begin)<=today+13&&day(o.finish)>=today-4);
+    changeAt=(today+1)*86400000-28800000;
+    for(const e of list){
+      if(e.begin>now)changeAt=Math.min(changeAt,e.begin);
+      if(e.finish>now)changeAt=Math.min(changeAt,e.finish)
+    }
     const wait=eventWait(g);
     clearTimeout(enableRefresh);
     if(!loading&&wait)enableRefresh=setTimeout(()=>{
       if(state.pane==='events'&&state.eventGame===g&&!rows.get(g)?.pending)
-        page.querySelector('[data-do=refreshEvents]')?.removeAttribute('disabled');
+        page.querySelector('[data-do=refreshEvents]')?.removeAttribute('aria-disabled');
     },wait);
-    const reload=button('refreshEvents',icon('reload',15)+(loading?'刷新中':'刷新'),'whiteBtn'+(loading?' spin':''),
-      (loading||wait?'disabled ':'')+(when?'title="'+esc(when)+'"':''));
-    const days=Array.from({length:18},(_,i)=>i-4);
-    return `<div class="eventsPage">${eventHeading(g,t,reload)}
-     <div class="timeline"><div class="calendarHead">${calendarMonth(china(now).getUTCMonth()+1,china(now).getUTCFullYear())}
-     <div class="dates">${days.map(d=>{const ts=now+d*86400000,n=china(ts).getUTCDate();return '<span class="'+(d===0?'today':'')+'">'+(d===0?'今':n===1?stamp(ts):n)+'</span>'}).join('')}</div></div>${
-       list.map(e=>{
-         const a=Math.max(-4,day(e.begin)-today), b=Math.min(13,day(e.finish)-today);
-         const label=e.begin>now?(a>0?a+' 天后开始':'今日开始'):e.finish<=now?'已结束':day(e.finish)===today?'今日结束':'剩余 '+(day(e.finish)-today)+' 天';
-         const art=e.image?'<img loading="lazy" alt="" src="'+esc(e.image)+'">':img(g+'.webp');
-         const row=button('event:'+e.i,eventName(art,e.title,e.category,e.outside)+
-           '<span class="lane"><span class="runBar c'+(e.i%4)+'" style="grid-column:'+(a+5)+'/'+(b+6)+'">'+(b-a>=4?stamp(e.begin)+' – '+stamp(e.finish):'')+'</span></span>'+
-           '<span class="until '+(e.finish>now&&e.begin<=now&&day(e.finish)-today<=2?'soon':'')+'">'+label+icon('right',16)+'</span>','eventRow','title="'+esc(e.title)+'"');
-         return eventRowLink(row,e.link,e.title);
-       }).join('')||'<p class="noEvents">'+(loading?'正在加载活动日程…':record?.offline?'活动日程更新失败，请稍后重试。':missing?missing+'更新失败，请稍后重试。':'暂无符合筛选条件的活动。')+'</p>'
-     }</div></div>`;
+    // Keep keyboard focus during a request. The action guard also enforces the cooldown.
+    const label=loading?'刷新中':'刷新';
+    const reload=edgeShortcut('refreshEvents',icon('reload',18),label,'eventRefresh'+(loading?' spin':''),
+      'aria-label="'+label+'" aria-busy="'+!!loading+'"'+(loading||wait?' aria-disabled="true"':'')+
+      (!loading&&when?' title="'+esc(when)+'"':''));
+    const empty=problem=>loading?'正在加载活动日程…':record?.offline?'活动日程更新失败，请稍后重试。':problem?problem+'更新失败，请稍后重试。':'';
+    const rank=e=>e.finish<=now?2:e.begin>now?1:0;
+    const seen=new Set();
+    let pools='',other='';
+    for(const e of list.sort((a,b)=>rank(a)-rank(b)||(rank(a)===1?a.begin-b.begin:rank(a)===2?b.finish-a.finish:a.finish-b.finish))){
+      if(t===1&&rank(e)!==0||t===2&&rank(e)!==1)continue;
+      const pool=!e.outside&&e.category===poolLabels[g];
+      if(pool&&e.finish<=now)continue;
+      if(!pool&&!matchesScope(e.outside))continue;
+      const identity=JSON.stringify([e.title,e.begin,e.finish,!!e.outside]);
+      if(seen.has(identity))continue;
+      seen.add(identity);
+      const picture=e.image||'assets/day-'+g+'.webp';
+      const backup=pool&&e.backupImage&&e.backupImage!==picture?' data-backup="'+esc(e.backupImage)+'"':'';
+      const art='<img loading="'+(pool?'eager':'lazy')+'" class="'+(pool?'poolCover':'')+'" alt=""'+backup+' src="'+esc(picture)+'">';
+      const body=pool?poolContent(e):eventName(art,e.title);
+      const date=(e.startNote?stamp(e.begin)+' '+e.startNote:display(e.begin))+' – '+display(e.finish);
+      const card=eventCard(body+eventTiming(e.begin,e.finish,now,date,!!e.startNote),e.link,e.title+' · '+date,pool?art:null);
+      if(pool)pools+=card;else other+=card
+    }
+    const daily=window.mys?.eventDaily?.(g)||'';
+    return eventBoard(g,t,reload,pools,other,daily,empty(missing),empty(record?.unavailable?.get('banners')||record?.unavailable?.get('game')))
   }
+  document.addEventListener('error',({target})=>{
+    if(!(target instanceof HTMLImageElement)||!target.closest('.eventBoard'))return;
+    if(target.dataset.backup){
+      const src=target.dataset.backup;
+      delete target.dataset.backup;
+      target.src=src;
+      return;
+    }
+    if(target.dataset.replaced)return;
+    target.dataset.replaced='1';
+    target.src='assets/day-'+state.eventGame+'.webp';
+  },true);
   document.addEventListener('visibilitychange',update);
   window.lacrPublic={update,action,events,eventGames,panelFor,wallOptions,leaveGallery,unavailable,poster:g=>video.get(g)?.image};
 })();

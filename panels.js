@@ -19,7 +19,7 @@ function touchOption(g,disabled=false){
    button('touchPrefs','查看风险并授权'+icon('right',14),'textBtn',disabled?'disabled':'')+'</small></span>'+
    button('touch','<span class="switch"></span>','switchRow','role="switch" aria-label="移动端按钮" aria-checked="false" disabled')+'</div>';
  const source=g==='hk4e'&&state.fps.has(g)?'由帧率组件提供，':'使用 TouchUILaunch，';
- const note=source+'有封号风险。';
+ const note=g==='hyg'?'使用触屏组件（TouchUILaunch）有封号风险，也可能导致掉线或视角晃动。':source+'有封号风险。';
  const busy=disabled&&!state.touch.has(g)&&(state.running.has(g)||state.pending.has(g));
  return toggle('touch','移动端按钮',state.touch.has(g),busy?'退出游戏后可开启。':note,disabled)
 }
@@ -29,7 +29,7 @@ function touchConsent(){
  return `<div class="modal riskModal">
    <div class="riskHeading"><span class="modalIcon">${icon('warning',29)}</span><div><h2>允许触屏组件注入 DLL？</h2><strong>可能导致账号受限或封禁</strong></div></div>
    <div class="riskBody" id="riskBody">
-    <p>TouchUILaunch 0.6.3 没有 Windows 数字签名。向游戏注入 DLL 可能违反游戏协议，也可能导致游戏崩溃或进度丢失。</p>
+    <p>TouchUILaunch 0.7.0 没有 Windows 数字签名。向游戏注入 DLL 可能违反游戏协议，也可能导致游戏崩溃或进度丢失。</p>
     <p>仅限原神、星穹铁道、绝区零和星布谷地国服正式服。授权后需在各游戏的「启动设置」中开启「移动端按钮」。原神同时开启 120 帧时，由帧率组件提供触屏功能。</p>
     <h3>免责声明</h3>
     <p>HOYO LACR+ 是非官方工具，无法保证账号安全或版本兼容。请先核对游戏规则，自行决定是否使用并承担风险。</p>
@@ -112,7 +112,7 @@ function account(){
  const progress=connected()&&myRoles().length?signedCount()===myRoles().length?'已全部签到':signedCount()+' / '+myRoles().length:'';
  return button(connected()?'manage':'login',avatar()+`<span class="rText"><b>${name}</b><small>${desc}</small></span>`+icon('right',18),'idBlock','title="米哈游账号"')+
  `<div class="rule"></div>`+
- entry('daily','今日动态','','clock')+entry('events','版本活动','','calendar')+
+ entry('events','动态活动','','calendar')+
  entry('draw','抽卡记录','','star')+entry('screenshots','游戏截图','','photo')+entry('sign','米游社签到',progress,'signMark')+
  `<div class="rule"></div>`+row('prefs','设置','','settings')
 }
@@ -120,7 +120,7 @@ function manageAccount(){
  const s=state;
  if(!connected())return title('米哈游账号')+row('login','登录米哈游账号',s.expired?'登录已失效':'未登录','user');
  return title('米哈游账号')+`<div class="idBlock">${avatar()}<div><b>米哈游账号</b><small>已登录 · 预览</small></div></div>`+
- group('角色与服务',row('roles','管理游戏角色',myRoles().length+' 个','game','用于今日动态和签到')+row('login','重新扫码','','reload'))+
+ group('角色与服务',row('roles','管理游戏角色',myRoles().length+' 个','game','用于动态活动和米游社签到。')+row('login','重新扫码','','reload'))+
  group('隐私',toggle('mask','隐藏部分 UID',s.masked))+`<div class="panelFoot">${button('logout','退出登录','secondary full')}</div>`
 }
 function scanPreview(step){
@@ -136,7 +136,7 @@ function scanPreview(step){
 function roleSelection(){
  const s=state;
  if(!roles.length)return title('选择游戏角色')+'<p class="sectionNote">暂无可选角色。</p>'+button('dismiss','返回','secondary full');
- return title('选择游戏角色')+`<p class="sectionNote">所选正式服角色将用于今日动态和米游社签到，不会切换游戏账号。</p>`+
+ return title('选择游戏角色')+`<p class="sectionNote">所选正式服角色将用于动态活动和米游社签到，不会切换游戏账号。</p>`+
  `<div class="card libraryList">${roles.map(({g,nick})=>{
  const flag=s.chosen.has(g);
  return button('chooseRole:'+g,gameImg(g)+`<span class="rText">${games[g].name}<small>${nick} · UID ${uid(g)}</small></span><span class="box">${flag?icon('check',16,2.6):''}</span>`,'row',`role="checkbox" aria-checked="${flag}"`)
@@ -186,15 +186,13 @@ function contents(type){
  case 'account':return account();
  case 'manage':return manageAccount();
  case 'roles':return roleSelection();
- case 'choosePool':return title('选择卡池')+group('',genres(s.record).map((label,i)=>tag('pool:'+i,label+icon('check',18),i===s.pool,'row uidRow')).join(''));
- case 'chooseScope':return title('活动类型')+group('',eventScopes.map((label,i)=>tag('eventScope:'+i,label+icon('check',18),i===(s.eventScope||0),'row uidRow')).join(''));
+
  case 'recordChooser':case 'eventChooser':return chooseGame(type==='recordChooser');
  case 'login':case 'scanned':case 'qrExpired':return scanPreview(type);
  case 'demo':return review();
  case 'library':return library(false);
- case 'event':return activityDetail();
  case 'first':return `<div class="firstArt">${img('brand.svg','','HOYO LACR+')}<h1>从游戏库开始</h1><p>${detected.length?'已识别 '+detected.length+' 款正式服游戏。':'请选择要预览的游戏。'}稍后可在「全部游戏」中添加。</p></div><div class="firstList">${library(true)}</div>`;
- case 'splash':return `<div class="splash">${img('brand.svg','','HOYO LACR+')}<small>个人使用的第三方启动器　·　与米哈游无关联</small>${glyph('dismiss','close','关闭启动页')}</div>`;
+
  case 'locate':return dim('定位'+G.name,`请选择正式服游戏目录。<span class="file">${folders[g]} &nbsp; / &nbsp; ${G.exe}</span>示例路径，不读取本机文件。`,pair('dismiss','取消','located','确认目录'),'folder');
  case 'unverified':return dim('无法确认正式服','未保存游戏位置。请在官方启动器中核对安装目录后重新选择。',pair('dismiss','取消','locate','重新选择'),'info');
  case 'official':return s.launcher?dim('打开官方启动器',`在官方启动器中更新或预下载${G.name}正式服。`,pair('dismiss','取消','handoff','打开'),'out'):dim('未关联官方启动器','请选择米哈游启动器。已安装的游戏仍可直接启动。',pair('dismiss','取消','launcherPath','选择位置'),'folder');
@@ -239,8 +237,8 @@ function show(type){
  }
  if(before&&before!==type&&navOrigins.get(before)?.parent===type)motion.panelOut(type);
  panel=type;
- const shape=type==='demo'&&window.lacrDesktop?'dialog':['options','backgrounds','prefs','library','demo','import','export','manage','roles','forums','math','allPulls','licenses','gifts'].includes(type)?'drawer':type==='account'?'popover':['uids','choosePool','recordChooser','eventChooser','shotChooser','chooseScope'].includes(type)?'chooser':type==='first'?'first':type==='splash'||type==='end'?'splashShell':'dialog';
- layer.innerHTML=`<div class="veil ${shape}Veil"><section class="${shape}" role="${type==='touchConsent'?'alertdialog':'dialog'}" ${type==='touchConsent'?'aria-describedby="riskBody"':''} aria-modal="true" aria-label="${({options:'启动设置',backgrounds:'背景选择',betterGiConsent:'联启 BetterGI',warning:'启用 120 帧',touchConsent:'触屏组件注入 DLL 的风险和免责声明',prefs:'设置',account:'米哈游账号与工具',manage:'米哈游账号',math:'统计说明',login:'扫码登录',scanned:'手机确认',roles:'选择游戏角色',forums:'选择社区版块',choosePool:'选择卡池',recordChooser:'选择游戏',eventChooser:'选择游戏',shotChooser:'选择游戏',shotPreview:'截图预览',chooseScope:'活动类型',demo:window.lacrDesktop?'关于启动器':'设计预览',library:'全部游戏',first:'首次启动',splash:'启动页',uids:'选择 UID',import:'导入记录',importPreview:'确认记录',historyUpdate:'更新记录',historyProblem:'更新提示',export:'导出记录',allPulls:'逐抽记录',gifts:'国服兑换码',licenses:'开源许可'})[type]||'提示'}">${contents(type)}</section></div>`;
+ const shape=type==='demo'&&window.lacrDesktop?'dialog':['options','backgrounds','prefs','library','demo','import','export','manage','roles','forums','math','allPulls','licenses','gifts'].includes(type)?'drawer':type==='account'?'popover':['uids','recordChooser','eventChooser','shotChooser','chooseScope'].includes(type)?'chooser':type==='first'?'first':type==='end'?'splashShell':'dialog';
+ layer.innerHTML=`<div class="veil ${shape}Veil"><section class="${shape}" role="${type==='touchConsent'?'alertdialog':'dialog'}" ${type==='touchConsent'?'aria-describedby="riskBody"':''} aria-modal="true" aria-label="${({options:'启动设置',backgrounds:'背景选择',betterGiConsent:'联启 BetterGI',warning:'启用 120 帧',touchConsent:'触屏组件注入 DLL 的风险和免责声明',prefs:'设置',account:'米哈游账号与工具',manage:'米哈游账号',math:'统计说明',login:'扫码登录',scanned:'手机确认',roles:'选择游戏角色',forums:'选择社区版块',recordChooser:'选择游戏',eventChooser:'选择游戏',shotChooser:'选择游戏',shotPreview:'截图预览',chooseScope:'活动类型',demo:window.lacrDesktop?'关于启动器':'设计预览',library:'全部游戏',first:'首次启动',uids:'选择 UID',import:'导入记录',importPreview:'确认记录',historyUpdate:'更新记录',historyProblem:'更新提示',export:'导出记录',allPulls:'逐抽记录',gifts:'国服兑换码',licenses:'开源许可'})[type]||'提示'}">${contents(type)}</section></div>`;
  const el=layer.querySelector('section');
  if(shape==='drawer'){
    const head=el.querySelector(':scope>.panelTop'),foot=el.querySelector(':scope>.panelFoot');

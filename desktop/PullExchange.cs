@@ -98,9 +98,12 @@ internal static class PullExchange
         }
         return "…"+extension;
     }
+    internal sealed class UnsupportedUigf : IOException { }
+
     internal static (PullBatch Batch,FileReport[] Reports) ReadSelection(string[] paths,string hint,CancellationToken ct,
-        Func<byte[],CancellationToken,PullBatch>? planetArchive=null)
+        Func<byte[],CancellationToken,PullBatch>? planetArchive=null,bool genshinUigfOnly=false)
     {
+        if(genshinUigfOnly&&hint!="hk4e")throw new UnsupportedUigf();
         if(paths.Length is <1 or >100)throw new InvalidDataException();
         var batch=new PullBatch();
         var reports=new List<FileReport>();
@@ -115,13 +118,15 @@ internal static class PullExchange
             int? size=null;
             try
             {
+                if(genshinUigfOnly&&Path.GetExtension(path).ToLowerInvariant() is not (".json" or ".uigf"))
+                    throw new UnsupportedUigf();
                 if(archive&&(hint!="hyg"||planetArchive==null))throw new InvalidDataException();
                 bytes=ReadLocal(path);
                 size=bytes.Length;
                 budget-=bytes.Length;
                 if(budget<0)throw new InvalidDataException();
                 ct.ThrowIfCancellationRequested();
-                file=archive?planetArchive!(bytes,ct):Parse(bytes,hint);
+                file=archive?planetArchive!(bytes,ct):Parse(bytes,hint,genshinUigfOnly:genshinUigfOnly);
             }
             catch(Exception e) when(paths.Length>1&&budget>=0&&Rejected(e))
             {
@@ -131,7 +136,7 @@ internal static class PullExchange
             }
             finally
             {
-                if(archive&&bytes!=null)CryptographicOperations.ZeroMemory(bytes);
+                if((archive||genshinUigfOnly)&&bytes!=null)CryptographicOperations.ZeroMemory(bytes);
             }
             ct.ThrowIfCancellationRequested();
             // A combined account/record limit is fatal for this selection. Never
@@ -290,13 +295,68 @@ internal static class PullExchange
         return Normalize(game,p,zone);
     }
 
-    internal static PullBatch Parse(ReadOnlyMemory<byte> bytes,string? hint=null,string? expectedId=null)
+    // A normal picker accepts multi-game backups. This picker only accepts a
+    // Genshin UIGF envelope, even if a different tool's export uses a known UID.
+    private static bool GenshinUigf(JsonElement root)
+    {
+        if(!root.TryGetProperty("info",out var info)||info.ValueKind!=JsonValueKind.Object||
+            info.TryGetProperty("srgf_version",out _))return false;
+        static string VersionOf(string value)=>value is ['v' or 'V',..]?value[1..]:value;
+        bool modern=Version4.Contains(VersionOf(Field(info,"version")));
+        bool legacy=VersionOf(Field(info,"uigf_version")) is "2.0" or "2.1" or "2.2" or "2.3" or "3.0";
+        string section=modern?"hk4e":"list";
+        if(modern==legacy||info.TryGetProperty(modern?"uigf_version":"version",out _)||
+            !root.TryGetProperty(section,out var accounts)||accounts.ValueKind!=JsonValueKind.Array)
+            return false;
+        foreach(var field in root.EnumerateObject())
+        {
+            if(field.Name=="info"||field.Name==section)continue;
+            if(modern&&field.Name is ("hkrpg" or "nap" or "hk4e_ugc")&&
+                field.Value.ValueKind==JsonValueKind.Array&&field.Value.GetArrayLength()==0)continue;
+            return false;
+        }
+        return true;
+    }
+
+    // Optional ownership fields may be absent, but a malformed field is not
+    // evidence that the enclosing UID or game can safely be substituted.
+    private static void RequireGenshinOwner(JsonElement node,string uid)
+    {
+        foreach(var field in node.EnumerateObject())
+        {
+            bool mismatch=field.Name switch
+            {
+                "uid"=>Scalar(field.Value)!=uid,
+                "region"=>Scalar(field.Value)!="cn_gf01",
+                "game_biz"=>Scalar(field.Value)!="hk4e_cn",
+                "hk4e" or "hk4e_ugc" or "beyond" or "hkrpg" or "nap" or "hyg" or "bh3" or
+                    "srgf_version" or "op_gacha_type"=>true,
+                _=>false
+            };
+            if(mismatch)throw new UnsupportedUigf();
+        }
+    }
+
+    private static void RequireGenshinDraw(JsonElement row,string uid,Pull? pull)
+    {
+        // The general backup reader preserves unnumbered rewards. They cannot
+        // be deduplicated against a later official Genshin history download.
+        if(pull==null||!Numeric(pull.Id)||pull.Id[0]=='0'||
+            row.TryGetProperty("count",out var count)&&Scalar(count)!="1")
+            throw new UnsupportedUigf();
+        RequireGenshinOwner(row,uid);
+        if(row.TryGetProperty("uigf_gacha_type",out var pool)&&
+            Scalar(pool)!=(pull.Pool=="400"?"301":pull.Pool))throw new UnsupportedUigf();
+    }
+
+    internal static PullBatch Parse(ReadOnlyMemory<byte> bytes,string? hint=null,string? expectedId=null,bool genshinUigfOnly=false)
     {
         if(bytes.Span.StartsWith("\uFEFF"u8))bytes=bytes[3..];
-        using var json=JsonDocument.Parse(bytes,new(){MaxDepth=24});
+        using var json=JsonDocument.Parse(bytes,new(){MaxDepth=24,AllowDuplicateProperties=!genshinUigfOnly});
         var root=json.RootElement;
         var batch=new PullBatch();
         if(root.ValueKind!=JsonValueKind.Object)throw new InvalidDataException();
+        if(genshinUigfOnly&&(hint!="hk4e"||!GenshinUigf(root)))throw new UnsupportedUigf();
         if(root.TryGetProperty("result",out var result))
         {
             if(result.ValueKind!=JsonValueKind.Array||hint==null||!Tools.Any(t=>t.Key==hint))throw new InvalidDataException();
@@ -334,6 +394,12 @@ internal static class PullExchange
         {
             if(list.ValueKind!=JsonValueKind.Array)throw new InvalidDataException();
             var uid=Field(account,"uid");
+            if(genshinUigfOnly)
+            {
+                if(game!="hk4e"||!PullCatalog.Official(game,uid))throw new UnsupportedUigf();
+                RequireGenshinOwner(info,uid);
+                if(Version4.Contains(version))RequireGenshinOwner(account,uid);
+            }
             // Automatic imports bind even an interchange document to the
             // selected tool and file UID. A manually picked backup may span games.
             if(expectedId!=null&&(game!=hint||uid!=expectedId))throw new InvalidDataException();
@@ -351,7 +417,12 @@ internal static class PullExchange
             int zone=Zone(account);
             var language=Field(account,"lang");
             batch.BeginRewardList();
-            foreach(var row in list.EnumerateArray())batch.Add(game,uid,language,ObjectRow(row,game,uid,zone,region),region);
+            foreach(var row in list.EnumerateArray())
+            {
+                var pull=ObjectRow(row,game,uid,zone,region);
+                if(genshinUigfOnly)RequireGenshinDraw(row,uid,pull);
+                batch.Add(game,uid,language,pull,region);
+            }
         }
         if(local||Version4.Contains(version))
         {

@@ -7,12 +7,22 @@ namespace Lacr;
 
 internal sealed class GameService(IInstallSource source, IProgramStarter starter, bool offline = false,
     StarRailSettings? graphics = null, string? frameRoot = null, Func<long>? tickCount = null,
-    Func<int, string, bool>? focusWindow = null, Func<string,int,int?>? railProbe = null)
+    Func<int, string, bool>? focusWindow = null, Func<string,int,int?>? railProbe = null,
+    Func<string,int,int?>? ownerProbe = null)
 {
     private readonly ProductionCatalog catalog = new();
     private readonly TouchPreferences touch = new(frameRoot);
     private readonly Dictionary<string, Install> installed = Product.All.ToDictionary(p => p.Key, _ => Install.Missing);
+    // Only the selected installation drives the play button. Keep independent,
+    // verified candidates so switching never rewrites a game's CN folder pin.
+    private readonly Dictionary<string, Dictionary<string, Install>> channels =
+        Product.All.ToDictionary(p => p.Key, _ => new Dictionary<string, Install>());
     private readonly Dictionary<string, int> tracked = new();
+    // A moved registration cannot transfer an existing PID to its new path.
+    // Keep observing the original owner until exit or launch timeout.
+    private readonly HashSet<string> rescanAfterExit = new();
+    // A running game can temporarily own the play button, never the preference.
+    private readonly Dictionary<string, string> restoreChannels = new();
     private readonly Dictionary<string, string> pendingFolders = new();
     private readonly Dictionary<string, (string Path, long Until)> starting = new();
     private Install official = Install.Missing;
@@ -27,7 +37,8 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     private long Now => tickCount?.Invoke() ?? Environment.TickCount64;
 
     internal int TrackedGenshinPid => tracked.GetValueOrDefault("hk4e");
-    internal bool Tracking => starting.Count>0 || PollRail || tracked.Keys.Any(key=>key!="hkrpg");
+    internal bool CanLinkBetterGi => installed["hk4e"] is { Ready:true, Channel:"cn" } && !rescanAfterExit.Contains("hk4e");
+    internal bool Tracking => rescanAfterExit.Count>0 || starting.Count>0 || PollRail || tracked.Keys.Any(key=>key!="hkrpg");
 
     internal static Product? FolderTarget(string message) =>
         message.Split(':') is ["chooseFolder" or "resetFolder" or "useHypFolder", var key] ? Product.Find(key) : null;
@@ -38,7 +49,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         try
         {
             if (pendingFolders.TryGetValue(game.Key, out var selected)) return selected;
-            return installed.GetValueOrDefault(game.Key) is { Ready: true, Path: { } file }
+            return channels[game.Key].GetValueOrDefault("cn") is { Ready: true, Path: { } file }
                 ? Path.GetDirectoryName(file) : null;
         }
         finally { access.Release(); }
@@ -47,8 +58,12 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     private static Product? FocusTarget(string message) =>
         message.Split(':') is ["focus", var key] ? Product.Find(key) : null;
 
+    private static (Product Game, string Channel)? ChannelTarget(string message) =>
+        message.Split(':') is ["selectChannel", var key, var channel] && channel is "cn" or "bili" or "os" &&
+        Product.Find(key) is { } game ? (game, channel) : null;
+
     internal static bool Allowed(string message) => message is "library" or "rescan" or "handoff" or "probe"
-        || FolderTarget(message) != null || FocusTarget(message) != null
+        || FolderTarget(message) != null || FocusTarget(message) != null || ChannelTarget(message) != null
         || TouchPreferences.Accepts(message) || LaunchOptions.Parse(message) != null;
 
     internal Task<string> VerifiedHistoryLocation(string key,CancellationToken token) =>
@@ -65,18 +80,27 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         try
         {
             if (!initialized) throw new HistoryIssue("noInstall");
-            if (!installed[key].Ready)
+            // History and screenshots still use only the CN installation,
+            // regardless of which executable is selected for ordinary play.
+            if (!channels[key].TryGetValue("cn", out var expected))
             {
                 if (refreshCatalog && !offline) await catalog.RefreshAsync(false, token);
-                await Task.Run(() => { using var current = source.Game(game, catalog[game]); installed[key] = current.Item; }, token);
+                expected = await Task.Run(() =>
+                {
+                    using var current = source.Game(game, catalog[game]);
+                    return current.Item;
+                }, token);
             }
-            if (!installed[key].Ready) throw new HistoryIssue("noInstall");
+            if (!expected.Ready || expected.Channel != "cn") throw new HistoryIssue("noInstall");
             return await Task.Run(()=>
             {
                 using var verified=source.Game(game,catalog[game]);
                 token.ThrowIfCancellationRequested();
-                if(!verified.Item.Matches(installed[key])||!verified.PathStillMatches)
+                if(!verified.Item.Matches(expected)||!verified.PathStillMatches ||
+                    channels[key].Values.Any(x=>x.Channel!="cn" && SamePath(x,verified.Item)))
                     throw new HistoryIssue("noInstall");
+                channels[key]["cn"] = verified.Item;
+                if (!installed[key].Ready) installed[key] = verified.Item;
                 return verified.Item.Path!;
             },token);
         }
@@ -92,23 +116,26 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
             var options = LaunchOptions.Parse(command);
             var folderTarget = FolderTarget(command);
             var focus = FocusTarget(command);
-            string? key = options?.Game.Key ?? folderTarget?.Key ?? focus?.Key;
+            var channel = ChannelTarget(command);
+            string? key = options?.Game.Key ?? folderTarget?.Key ?? focus?.Key ?? channel?.Game.Key;
             string result;
             try
             {
                 if (command == "poll")
                 {
-                    var change = await Task.Run(Poll, token);
+                    var change = await Task.Run(() => Poll(token), token);
                     await ContinuePlanetLaunch(token);
                     return change.Result == null ? null : Snapshot(change.Result, change.Key);
                 }
                 if (command is "library" or "rescan")
                 {
-                    if (!offline) await catalog.RefreshAsync(true, token);
+                    if (!offline) await catalog.RefreshAsync(true, token, source as IChannelSource);
                     await Task.Run(() => Scan(token), token);
                     result = command;
                 }
                 else if (!initialized) result = "notReady";
+                else if (channel is { } choice)
+                    result = await Task.Run(() => SelectChannel(choice.Game, choice.Channel, token), token);
                 else if (focus != null)
                     result = await Task.Run(() => FocusGame(focus, token), token);
                 else if (command == "probe")
@@ -126,8 +153,9 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                     await Task.Run(()=>RefreshRunning(refresh), token);
                     if (tracked.ContainsKey(key!) || starting.ContainsKey(key!)) return Snapshot("folderBusy", key);
                     if (!offline && !reset) await catalog.RefreshAsync(true, token);
-                    result = await Task.Run(() => hyp ? choices.UseHyp(folderTarget, catalog[folderTarget])
-                        : choices.Choose(folderTarget, reset ? null : selection, catalog[folderTarget]), token);
+                    result = await Task.Run(() => reset ? choices.Choose(folderTarget, null, catalog[folderTarget])
+                        : choices.Link(folderTarget, hyp ? null : selection, catalog[folderTarget],
+                            linked => RefreshFolders(folderTarget, linked, hyp, token)), token);
                     // Remember only for this session. Never replace a verified game
                     // with a folder whose channel still needs confirmation.
                     if (!hyp && !reset && result is ("folderRegistration" or "folderConfigFormat" or
@@ -138,32 +166,32 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                         pendingFolders.Remove(folderTarget.Key);
                         await Task.Run(() =>
                         {
-                            using var verified = source.Game(folderTarget, catalog[folderTarget]);
-                            installed[key!] = verified.Item;
+                            if (reset) ScanGame(folderTarget, token);
                             RefreshRunning(refresh);
                         }, token);
-                        if (result != "folderReset" && (!installed[key!].Ready || installed[key!].Pinned == hyp))
-                            result = "changed";
                     }
                 }
                 else if (TouchPreferences.Accepts(command))
                 {
                     result = await Task.Run(() => ChangeTouch(command), token);
                 }
+                else if (options is { } requested && requested.Mode != Mode.Normal && installed[requested.Game.Key].Channel != "cn")
+                    result = "channelUnavailable";
                 else if (options is { } play && NeedsTouchConsent(play) && !touch.Load().Allows(play.Game.Key))
                     result = "touchLocked";
                 else if (command == "handoff")
                     result = await Task.Run(() => OpenOfficial(token), token);
                 else
                 {
-                    if (!offline) await catalog.RefreshAsync(false, token);
+                    if (!offline) await catalog.RefreshAsync(false, token, source as IChannelSource);
                     result = await Task.Run(() => StartGame(options!.Value, token), token);
                 }
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) { result = "cancelled"; }
             catch (Exception e) when (InstallPolicy.SafeFailure(e) || e is System.Net.Http.HttpRequestException)
             { result = command is "library" or "rescan" ? "scanFailed" :
-                focus != null ? "focusUnavailable" : folderTarget != null ? "folderSaveFailed" : "startFailed"; }
+                focus != null ? "focusUnavailable" : channel != null ? "channelUnavailable" :
+                folderTarget != null ? "folderSaveFailed" : "startFailed"; }
             await ContinuePlanetLaunch(token);
             return Snapshot(result, key);
         }
@@ -175,6 +203,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
 
     private string ChangeTouch(string command)
     {
+        if (command.Split(':') is ["touch", var game, _] && installed[game].Channel != "cn") return "channelUnavailable";
         if (command is "touch:nap:on" or "touch:hyg:on" or "touch:hk4e:on" or "touch:hkrpg:on")
         {
             var key = command.Split(':')[1];
@@ -193,21 +222,136 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         foreach (var product in Product.All)
         {
             token.ThrowIfCancellationRequested();
-            using var verified = source.Game(product, catalog[product]);
-            installed[product.Key] = verified.Item;
+            ScanGame(product, token);
         }
         RefreshRunning(RailRefresh.Requested);
         initialized = true;
+    }
+
+    private static bool SamePath(Install first, Install second) =>
+        string.Equals(first.Path, second.Path, StringComparison.OrdinalIgnoreCase);
+
+    private VerifiedFile OpenChannel(Product game, string channel) => channel switch
+    {
+        "cn" => source.Game(game, catalog[game]),
+        "bili" or "os" when source is IChannelSource more => more.ChannelGame(game, channel, catalog),
+        _ => new(Install.Missing)
+    };
+
+    private void ScanGame(Product game, CancellationToken token)
+    {
+        var key = game.Key;
+        var found = new Dictionary<string, Install>();
+        using var mainland = source.Game(game, catalog[game]);
+        var fallback = mainland.Item.Channel == "cn" ? mainland.Item : Install.Rejected;
+        if (fallback.Ready) found.Add("cn", fallback);
+        string? preferred = null;
+        if (source is IChannelSource more)
+        {
+            try
+            {
+                var candidates = more.AvailableChannels(game).ToHashSet(StringComparer.Ordinal);
+                foreach (string channel in new[] { "bili", "os" })
+                {
+                    if (!candidates.Contains(channel)) continue;
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        using var verified = more.ChannelGame(game, channel, catalog);
+                        Install item = verified.Item;
+                        if (item.Ready && item.Channel == channel && verified.PathStillMatches &&
+                            !found.Values.Any(other => SamePath(other, item))) found.Add(channel, item);
+                    }
+                    catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { }
+                }
+                if (found.Count > 1) preferred = more.PreferredChannel(game);
+            }
+            catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { }
+        }
+        // A rescan must not redirect a running game or a pending companion
+        // request. A temporary single-channel fallback never changes preferences.
+        var previous = installed[key];
+        channels[key] = found;
+        var selected = found.GetValueOrDefault(preferred ?? "cn") ?? found.Values.FirstOrDefault() ?? fallback;
+        restoreChannels.Remove(key);
+        if (source is IChannelSource && (tracked.ContainsKey(key) || starting.ContainsKey(key)))
+        {
+            if (!found.TryGetValue(previous.Channel, out var owner) || !owner.Matches(previous))
+            {
+                rescanAfterExit.Add(key);
+                return;
+            }
+            if (selected.Channel != owner.Channel) restoreChannels[key] = selected.Channel;
+            selected = owner;
+        }
+        rescanAfterExit.Remove(key);
+        installed[key] = selected;
+        if (key == "hkrpg" && installed[key].Channel != "cn") railRecovery = null;
+    }
+
+    private string RefreshFolders(Product game, string result, bool hyp, CancellationToken token)
+    {
+        // The folder picker and the miHoYo launcher path always refer to CN.
+        // Keep the selected channel if either verification or persistence fails.
+        using var verified = source.Game(game, catalog[game]);
+        var item = verified.Item;
+        if (!item.Ready || item.Channel != "cn" || item.Pinned == hyp || !verified.PathStillMatches ||
+            channels[game.Key].Values.Any(x => x.Channel != "cn" && SamePath(x, item))) return "changed";
+        token.ThrowIfCancellationRequested();
+        if (source is IChannelSource more && !more.SaveChannel(game, "cn")) return "channelSaveFailed";
+        installed[game.Key] = channels[game.Key]["cn"] = item;
+        return result;
+    }
+
+    private string SelectChannel(Product game, string channel, CancellationToken token)
+    {
+        var key = game.Key;
+        var found = channels[key];
+        if (starting.ContainsKey(key) || tracked.ContainsKey(key)) return "channelBusy";
+        if (source is not IChannelSource more || found.Count < 2 || !found.TryGetValue(channel, out var prior))
+            return "channelUnavailable";
+        using var verified = OpenChannel(game, channel);
+        if (!verified.Item.Matches(prior) || !verified.PathStillMatches)
+        {
+            if (channel != installed[key].Channel) found.Remove(channel);
+            return "channelUnavailable";
+        }
+        if (!offline && GameProcesses.Find(found.Values.Select(x => x.Path!).ToArray()).Count != 0)
+            return "channelBusy";
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            if (!more.SaveChannel(game, channel)) return "channelSaveFailed";
+        }
+        catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { return "channelSaveFailed"; }
+        pendingFolders.Remove(key);
+        installed[key] = found[channel] = verified.Item;
+        if (key == "hkrpg")
+        {
+            if (channel != "cn") railRecovery = null;
+            else RecoverGraphicsIfIdle();
+        }
+        return "channelChanged";
     }
 
     private enum RailRefresh { Requested, Passive, OtherGame }
 
     private void RefreshRunning(RailRefresh reason)
     {
-        var paths = installed.Values.Where(t => t.Ready).Select(t => t.Path!).ToArray();
+        var paths = channels.Values.SelectMany(items=>items.Values).Select(t=>t.Path!).ToArray();
         var running = offline ? new Dictionary<string, int>() : GameProcesses.Find(paths);
-        foreach ((string key, var entry) in installed)
+        foreach (var (key, found) in channels)
         {
+            if (rescanAfterExit.Contains(key)) continue;
+            var entry = installed[key];
+            // A game started outside the launcher owns its channel until exit.
+            // Never bind a pending launch to a process from a different folder.
+            if (found.Count > 1 && !tracked.ContainsKey(key) && !starting.ContainsKey(key) &&
+                !running.ContainsKey(entry.Path!) && found.Values.FirstOrDefault(x => running.ContainsKey(x.Path!)) is { } active)
+            {
+                restoreChannels[key] = entry.Channel;
+                installed[key] = entry = active;
+            }
             if (starting.TryGetValue(key, out var request) &&
                 (!entry.Ready || running.ContainsKey(request.Path) || !string.Equals(request.Path, entry.Path, StringComparison.OrdinalIgnoreCase)))
                 starting.Remove(key);
@@ -216,12 +360,40 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                 tracked[key] = pid;
                 if (key=="hkrpg") railRecovery=null; // A verified owner resumes normal tracking.
             }
-            else if (key=="hkrpg" && graphics!=null && entry.Ready) continue; // Retain the PID for the exit check.
+            else if (key=="hkrpg" && graphics!=null && entry is { Ready:true, Channel:"cn" }) continue; // Retain the PID for the exit check.
+            else if (restoreChannels.ContainsKey(key) && tracked.TryGetValue(key, out int previous))
+            {
+                if (OwnerExited(key, entry.Path!, previous)) tracked.Remove(key);
+            }
             else if (!entry.Ready || !GameProcesses.Alive(tracked.GetValueOrDefault(key), entry.Path!)) tracked.Remove(key);
         }
         // A focus probe can observe game exit before the next timer tick.
         if (reason!=RailRefresh.OtherGame || (railRecovery==null && tracked.ContainsKey("hkrpg")))
             RecoverGraphicsIfIdle(automatic:reason!=RailRefresh.Requested);
+        RestoreIdleChannels();
+    }
+
+    // A denied or incomplete query cannot authorize switching to another channel.
+    private bool OwnerExited(string key, string path, int previous)
+    {
+        int? owner = (ownerProbe ?? GameProcesses.Probe)(path, previous);
+        if (owner > 0) tracked[key] = owner.Value;
+        return owner == 0;
+    }
+
+    private void RestoreIdleChannels()
+    {
+        if (restoreChannels.Count == 0) return;
+        foreach (var (key, channel) in restoreChannels.ToArray())
+        {
+            if (tracked.ContainsKey(key) || starting.ContainsKey(key) || rescanAfterExit.Contains(key)) continue;
+            restoreChannels.Remove(key);
+            if (!channels[key].TryGetValue(channel, out var preferred)) continue;
+            installed[key] = preferred;
+            if (key != "hkrpg") continue;
+            if (channel == "cn") RecoverGraphicsIfIdle();
+            else railRecovery = null;
+        }
     }
 
     // One exit gate for stale markers, focus changes, failed launches and normal exits.
@@ -229,7 +401,8 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     private string? RecoverGraphicsIfIdle(bool beforeLaunch=false,bool automatic=false)
     {
         const string key="hkrpg";
-        if (graphics==null || starting.ContainsKey(key)) return null;
+        if (graphics==null || starting.ContainsKey(key) || installed[key].Channel!="cn" ||
+            rescanAfterExit.Contains(key)) return null;
         // Keep the marker and last known PID after the bounded retry window.
         // Only an explicit request or a verified running game can reopen it.
         if (automatic && railRecovery!=null)
@@ -273,26 +446,54 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
 
     private int? RailConfiguredFps()
     {
-        if (graphics == null || railRecovery!=null || !tracked.ContainsKey("hkrpg") || !installed["hkrpg"].Ready) return null;
+        if (graphics == null || railRecovery!=null || !tracked.ContainsKey("hkrpg") || rescanAfterExit.Contains("hkrpg") ||
+            installed["hkrpg"] is not { Ready:true, Channel:"cn" }) return null;
         try { return graphics.Quality == 0 ? graphics.Current?.Fps : null; }
         catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { return null; }
+    }
+
+    // Revalidate precisely the selected channel on every start/focus. If the
+    // selection disappears, show the remaining choice but never launch it here.
+    private bool Recheck(string key, VerifiedFile verified)
+    {
+        var previous = installed[key];
+        var item = verified.Item;
+        var found = channels[key];
+        bool valid = item.Ready && item.Channel == previous.Channel && verified.PathStillMatches &&
+            !found.Values.Any(x => x.Channel != previous.Channel && SamePath(x, item));
+        if (source is IChannelSource && tracked.ContainsKey(key) && (!valid || !item.Matches(previous)))
+        {
+            rescanAfterExit.Add(key);
+            found.Remove(previous.Channel);
+            return false;
+        }
+        if (valid)
+        {
+            installed[key] = found[item.Channel] = item;
+            if (item.Matches(previous)) return true;
+        }
+        else
+        {
+            found.Remove(previous.Channel);
+            installed[key] = found.Values.FirstOrDefault() ??
+                (previous.Channel == "cn" && item.Channel == "cn" && !item.Ready ? item : Install.Missing);
+        }
+        tracked.Remove(key);
+        return false;
     }
 
     private string StartGame(LaunchOptions options, CancellationToken token)
     {
         var game = options.Game;
         if (starting.ContainsKey(game.Key)) return "alreadyStarting";
+        if (rescanAfterExit.Contains(game.Key) || restoreChannels.ContainsKey(game.Key)) return "alreadyRunning";
         var previous = installed[game.Key];
         if (!previous.Ready) return previous.Status == InstallStatus.Update ? "update" : "notReady";
-        using var check = source.Game(game, catalog[game]);
-        var target = installed[game.Key] = check.Item;
-        if (!target.Matches(previous) || !check.PathStillMatches)
-        {
-            tracked.Remove(game.Key);
-            return target.Status == InstallStatus.Update ? "update" : "changed";
-        }
-        string path = target.Path!;
-        if (game.Key=="hkrpg" && graphics!=null)
+        using var check = OpenChannel(game, previous.Channel);
+        if (!Recheck(game.Key, check))
+            return installed[game.Key].Status == InstallStatus.Update ? "update" : "changed";
+        string path = check.Item.Path!;
+        if (game.Key=="hkrpg" && graphics!=null && previous.Channel=="cn")
         {
             if (RecoverGraphicsIfIdle(beforeLaunch:true) is string blocked) return blocked;
         }
@@ -358,7 +559,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         CancellationToken token, TouchTool? companion = null)
     {
         var game = options.Game;
-        bool rail = game.Key == "hkrpg";
+        bool rail = game.Key == "hkrpg" && check.Item.Channel=="cn";
         bool needsFps = rail && options.Mode.HasFlag(Mode.Fps);
         bool needsProfile = needsFps || rail && options.Mode.HasFlag(Mode.Mobile);
         token.ThrowIfCancellationRequested();
@@ -418,9 +619,11 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     private async Task ContinuePlanetLaunch(CancellationToken token)
     {
         const string key = "hyg";
-        if (planetLaunch is not { } pending || starting.ContainsKey(key)) return;
+        if (planetLaunch is not { } pending) return;
+        if (rescanAfterExit.Contains(key)) { planetLaunch=null; PlanetResult?.Invoke("unavailable"); return; }
+        if (starting.ContainsKey(key)) return;
         planetLaunch=null;
-        if (Now >= pending.Until || !tracked.TryGetValue(key,out var pid)) return;
+        if (Now >= pending.Until || !tracked.TryGetValue(key,out var pid) || installed[key].Channel!="cn") return;
         var result = await Task.Run(() =>
         {
             var tool=FrameTool.Planet;
@@ -453,17 +656,12 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     {
         var key = game.Key;
         if (starting.ContainsKey(key)) return "alreadyStarting";
-        if (offline || focusWindow == null || !tracked.TryGetValue(key, out int pid))
+        if (offline || focusWindow == null || rescanAfterExit.Contains(key) || !tracked.TryGetValue(key, out int pid))
             return "focusUnavailable";
         var previous = installed[key];
         if (!previous.Ready) return "focusUnavailable";
-        using var check = source.Game(game, catalog[game]);
-        if (!check.Item.Matches(previous) || !check.PathStillMatches)
-        {
-            installed[key] = check.Item;
-            tracked.Remove(key);
-            return "changed";
-        }
+        using var check = OpenChannel(game, previous.Channel);
+        if (!Recheck(key, check)) return "changed";
         token.ThrowIfCancellationRequested();
         var path = check.Item.Path!;
         bool focused=GameProcesses.Alive(pid,path) && focusWindow(pid,path);
@@ -474,10 +672,15 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         }
         // The process can exit or hand over to a successor during the click.
         // Keep tracking a verified successor without activating it by surprise.
-        if (key=="hkrpg" && graphics!=null) RecoverGraphicsIfIdle();
+        if (key=="hkrpg" && graphics!=null && previous.Channel=="cn") RecoverGraphicsIfIdle();
+        else if (restoreChannels.ContainsKey(key))
+        {
+            if (OwnerExited(key, path, pid)) tracked.Remove(key);
+        }
         else if (GameProcesses.Find(path).TryGetValue(path, out int next) && GameProcesses.Alive(next, path))
             tracked[key] = next;
         else tracked.Remove(key);
+        RestoreIdleChannels();
         return "focusUnavailable";
     }
 
@@ -501,7 +704,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         ErrorDialog = false
     };
 
-    private (string? Result, string? Key) Poll()
+    private (string? Result, string? Key) Poll(CancellationToken token)
     {
         bool changed = false;
         var previousRecovery=railRecovery;
@@ -526,13 +729,26 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         foreach ((string key, int pid) in tracked.ToArray())
         {
             string? path = installed[key].Path;
-            if (key=="hkrpg" && graphics!=null && installed[key].Ready) continue;
+            bool railOwner = key=="hkrpg" && graphics!=null && installed[key] is { Ready:true, Channel:"cn" };
+            if (rescanAfterExit.Contains(key) || !railOwner && restoreChannels.ContainsKey(key))
+            {
+                if (OwnerExited(key, path!, pid)) { tracked.Remove(key); changed = true; }
+                continue;
+            }
+            if (railOwner) continue;
             if (path != null && GameProcesses.Alive(pid, path)) continue;
             if (path != null && GameProcesses.Find(path).TryGetValue(path, out var successor))
                 tracked[key] = successor;
             else { tracked.Remove(key); changed = true; }
         }
+        foreach (string key in rescanAfterExit.ToArray())
+        {
+            if (tracked.ContainsKey(key) || starting.ContainsKey(key)) continue;
+            ScanGame(Product.Find(key)!, token);
+            changed = true;
+        }
         if (checkRail) RecoverGraphicsIfIdle(automatic:true);
+        RestoreIdleChannels();
         if (previousRecovery!=railRecovery || hadRail!=tracked.ContainsKey("hkrpg")) changed=true;
         if (timeout != null && !tracked.ContainsKey(timeout)) return ("toolTimeout", timeout);
         if (timeout != null || RailConfiguredFps() != lastRailFps) changed = true;
@@ -543,8 +759,9 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     {
         // A settings readback is not a measurement of rendered frames.
         lastRailFps = RailConfiguredFps();
-        object Item(Install value) => new
+        object Item(Install value, string? game = null) => new
         {
+            channel = value.Channel, channels = game == null ? Array.Empty<string>() : this.channels[game].Keys.ToArray(),
             status = value.Status.ToString().ToLowerInvariant(),
             failure = value.Status == InstallStatus.Rejected ? value.Failure : null,
             version = value.Version, latest = value.Latest, preload = value.Preload, online = value.Online,
@@ -556,10 +773,10 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
             official = Item(official),
             games = Product.All.Select(p => new
             {
-                key=p.Key, running=tracked.ContainsKey(p.Key), starting=starting.ContainsKey(p.Key), info=Item(installed[p.Key]),
+                key=p.Key, running=tracked.ContainsKey(p.Key), starting=starting.ContainsKey(p.Key), info=Item(installed[p.Key], p.Key),
                 configuredFps=p.Key == "hkrpg" ? lastRailFps : null,
-                touch=touch.Current.Allows(p.Key),
-                modes=new[]{"fps","mobile","dx12","touch"}.Where(x=>Allowed($"play:{p.Key}:{x}"))
+                touch=installed[p.Key].Channel=="cn" && touch.Current.Allows(p.Key),
+                modes=new[]{"fps","mobile","dx12","touch"}.Where(x=>installed[p.Key].Channel=="cn" && Allowed($"play:{p.Key}:{x}"))
             })
         });
     }

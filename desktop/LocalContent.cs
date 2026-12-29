@@ -47,7 +47,7 @@ internal sealed class LocalContent
         using var reader = new StreamReader(Open("ui/index.html"), Encoding.UTF8);
         const string entry = "<script src=\"launcher.js\">";
         string html = reader.ReadToEnd().Replace("</head>",BuildInfo.Meta+"</head>").Replace(" file:", "").Replace("img-src 'self' data:;",
-            $"img-src 'self' data: {PublicContent.Cdn} {PublicContent.EventCdn} https://upload-bbs.miyoushe.com https://upload-bbs.mihoyo.com https://fastcdn.mihoyo.com; media-src 'self';");
+            $"img-src 'self' data: {PublicContent.Cdn} {PublicContent.EventCdn} https://act-upload.mihoyo.com https://act-webstatic.mihoyo.com https://upload-bbs.miyoushe.com https://upload-bbs.mihoyo.com https://fastcdn.mihoyo.com; media-src 'self';");
         if (!html.Contains(entry)) throw new InvalidDataException("启动器入口文件不完整。");
         startPage = Encoding.UTF8.GetBytes(html.Replace(entry, "<script src=\"bridge.js\"></script><script src=\"production.js\"></script><script src=\"public.js\"></script><script src=\"community.js\"></script><script src=\"ledger.js\"></script><script src=\"gift.js\"></script><script src=\"update.js\"></script>" + entry));
     }

@@ -90,9 +90,10 @@ internal sealed partial class LaunchWindow
         }
         if (!command.EndsWith(":bgi", StringComparison.Ordinal)) return false;
         string raw = command[..^4];
-        if (raw is not ("play:hk4e" or "play:hk4e:fps" or "play:hk4e:touch" or "play:hk4e:both") ||
+        if (raw is not ("play:hk4e" or "play:hk4e:fps" or "play:hk4e:touch" or "play:hk4e:both" or
+            "play:hk4e:fpsNoHdr" or "play:hk4e:bothNoHdr") ||
             !GameService.Allowed(raw) || betterGiChoice is not { Enabled: true } choice ||
-            betterGiBusy || nativeBusy && (!checkingProcesses || deferredAction != null))
+            betterGiBusy || nativeBusy && (!checkingProcesses || deferredAction != null) || !games.CanLinkBetterGi)
         {
             Reply(new { type = "busy" });
             return true;
@@ -223,7 +224,7 @@ internal sealed partial class LaunchWindow
 
     private void BetterGiSnapshot(string command, string reply, BetterGiRequest? link = null)
     {
-        if (closed || failed || lifetime.IsCancellationRequested) { CancelBetterGi(); return; }
+        if (closed || failed || lifetime.IsCancellationRequested || !games.CanLinkBetterGi) { CancelBetterGi(); return; }
         if (betterGiDelay != null && games.TrackedGenshinPid != betterGiGamePid) betterGiDelay.Cancel();
         bool play = command.StartsWith("play:hk4e", StringComparison.Ordinal);
         if (link == null && betterGiPending == null && !(play && betterGiDelay != null)) return;
@@ -275,7 +276,7 @@ internal sealed partial class LaunchWindow
         try
         {
             if (choice.Delay > 0) await Task.Delay(TimeSpan.FromSeconds(choice.Delay), pending.Token);
-            if (pending.IsCancellationRequested || choice != betterGiChoice || closed || failed) return;
+            if (pending.IsCancellationRequested || choice != betterGiChoice || closed || failed || !games.CanLinkBetterGi) return;
             string result = await Task.Run(() =>
             {
                 bool GameAlive() => !pending.IsCancellationRequested && GameProcesses.Alive(pid, gamePath);

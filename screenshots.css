@@ -1,10 +1,10 @@
 /* The grid and the image viewer share the launcher's type and controls. */
 .shotPage{
- --shot-pad:clamp(18px,2.1vw,40px);--shot-gap:clamp(10px,1vw,20px);
+ --shot-pad:var(--page-pad);--shot-gap:var(--panel-gap);
  position:absolute;inset:0;display:flex;flex-direction:column;
  padding:var(--shot-pad) 0 0;background:linear-gradient(145deg,#f0f3fa,#e9edf5 75%);
 }
-.shotPage .pageHead{padding:0 var(--shot-pad);gap:12px;min-height:42px;margin-bottom:clamp(16px,2.5vh,28px)}
+.shotPage .pageHead{padding:0 var(--shot-pad);gap:12px;min-height:42px;margin-bottom:var(--page-gap)}
 .shotTitle,.shotTools,.shotViewer header,.shotViewer header>div,.shotViewer footer{display:flex;align-items:center}
 .shotTitle{flex-wrap:wrap;gap:3px 15px;min-width:0}
 .shotTitle>span{color:#58657b;font-size:14px}

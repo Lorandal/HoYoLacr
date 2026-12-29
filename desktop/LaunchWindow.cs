@@ -364,7 +364,8 @@ internal sealed partial class LaunchWindow : Window
     private async void ExecuteCommunity(string command)
     {
         if(command is "mys:login" or "mys:loginSms" or "mys:loginWeb" or "mys:out" or "mys:renewAccount"
-            or "mys:connectDaily" or "mys:disconnectDaily"||command.StartsWith("mys:select:",StringComparison.Ordinal))
+            or "mys:connectDaily" or "mys:disconnectDaily"||command.StartsWith("mys:select:",StringComparison.Ordinal)
+            ||command.StartsWith("mys:connectDaily:",StringComparison.Ordinal))
             ledger.AccountChanging();
         try {await community.Run(command,lifetime.Token);}
         catch(OperationCanceledException)when(closed){}
@@ -540,7 +541,9 @@ internal sealed partial class LaunchWindow : Window
                     Reply(new{type,key,feed=await feeds.News(game,ct)});break;
                 case "events":
                     var schedule=await feeds.EventSources(game,ct);
-                    Reply(new{type,key,schedule.events,schedule.gameOffline,schedule.communityOffline,schedule.bannersOffline});break;
+                    var events=PublicContent.WithLineups(key,schedule.events,
+                        (g,id,n,c)=>Artwork.Shared.Lookup(g,new Pull("","","","",n,id,c,"")));
+                    Reply(new{type,key,events,schedule.gameOffline,schedule.communityOffline,schedule.bannersOffline});break;
             }
         }
         catch(Exception ex) when (InstallPolicy.SafeFailure(ex)||ex is System.Net.Http.HttpRequestException or OperationCanceledException)
@@ -627,7 +630,9 @@ internal sealed partial class LaunchWindow : Window
         e.Handled = true;
         if (!e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var address)
             || address.Scheme != "https" || !address.IsDefaultPort || address.UserInfo.Length != 0
-            || (e.Uri != "https://launcher.mihoyo.com/" && address.Host is not ("www.miyoushe.com" or "uigf.org") &&
+            || (e.Uri != "https://launcher.mihoyo.com/" && e.Uri != "https://www.lelaer.com/uigf.php" &&
+                e.Uri != "https://act.mihoyo.com/zzz/event/gacha-record/index.html?game_biz=nap_cn&mhy_auth_required=1&mhy_presentation_style=fullscreen&utm_source=media&utm_medium=mys&utm_campaign=icon" &&
+                address.Host is not ("www.miyoushe.com" or "uigf.org") &&
                 !PublicContent.HonkaiLink(e.Uri) && !PublicContent.BannerLink(e.Uri))) return;
         try { Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true }); }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)

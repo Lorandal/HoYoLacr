@@ -144,14 +144,15 @@ internal sealed class Ledger(Window owner,string root,GameService games,Action<o
             same=batch.Duplicates+merger.Duplicates,conflict=batch.Conflicts+merger.Conflicts,skipped=batch.Skipped,bad=batch.RejectedFiles});
     }
 
-    internal string PreviewFiles(string[] files,string key,CancellationToken ct)
+    internal string PreviewFiles(string[] files,string key,CancellationToken ct,bool mini=false)
     {
-        proposed=null;
+        proposed=null;proposedWish=null;
         try
         {
-            var selected=PullExchange.ReadSelection(files,key,ct,PlanetRecords.FromArchive);
+            var selected=PullExchange.ReadSelection(files,key,ct,PlanetRecords.FromArchive,genshinUigfOnly:mini);
             return Preview(selected.Batch,files:selected.Reports);
         }
+        catch(PullExchange.UnsupportedUigf){return Reply("unsupported");}
         catch(Exception e) when(key=="hyg"&&files.Length==1&&PullExchange.Rejected(e)&&
             Path.GetExtension(files[0]).Equals(".sqlite",StringComparison.OrdinalIgnoreCase))
         {return Reply("planetInvalid");}
@@ -176,11 +177,11 @@ internal sealed class Ledger(Window owner,string root,GameService games,Action<o
         =>key=="hyg"?"星布谷地记录与备份 (*.json;*.sqlite)|*.json;*.sqlite":
             "抽卡记录 (*.json;*.uigf;*.srgf;*.gigf)|*.json;*.uigf;*.srgf;*.gigf";
 
-    private string[]? OpenFiles(string key)
+    private string[]? OpenFiles(string key,bool mini)
     {
         var dialog=new OpenFileDialog
         {
-            Title="选择抽卡记录文件（可多选）",Filter=ImportFilter(key),
+            Title="选择抽卡记录文件（可多选）",Filter=mini?"抽卡记录 (*.json;*.uigf)|*.json;*.uigf":ImportFilter(key),
             Multiselect=true,CheckFileExists=true,ValidateNames=true,DereferenceLinks=false
         };
         return dialog.ShowDialog(owner)==true?dialog.FileNames:null;
@@ -277,6 +278,8 @@ internal sealed class Ledger(Window owner,string root,GameService games,Action<o
     internal async Task<string> Run(string message,CancellationToken lifetime)
     {
         var parts=message.Split(':');
+        bool mini=parts is ["ledger","pickMini","hk4e"];
+        if(!mini&&parts is ["ledger","pickMini",..])return Reply("unsupported");
         bool fallback=parts is ["ledger","wishQr" or "wishAccount",..];
         bool manual=parts is ["ledger","activity",_] or ["ledger","activity",_,"all"]&&
             OfficialHistory.SupportsManualActivity(parts[2]);
@@ -304,7 +307,7 @@ internal sealed class Ledger(Window owner,string root,GameService games,Action<o
             if(online)return await Update(choice?.Key??parts[2],parts[1],
                 choice?.ReadAll??parts.Length==4,operation!,choice);
             if(parts is ["ledger","read"])return await Task.Run(Snapshot);
-            if(parts is ["ledger","sync" or "pick",var key] && (key=="all"||PullCatalog.Pools.ContainsKey(key)))
+            if(parts is ["ledger","sync" or "pick" or "pickMini",var key] && (key=="all"||PullCatalog.Pools.ContainsKey(key)))
             {
                 bool sync=parts[1]=="sync";
                 if(sync)
@@ -314,9 +317,9 @@ internal sealed class Ledger(Window owner,string root,GameService games,Action<o
                 }
                 // Reopening the picker from a partial preview must not invalidate
                 // that preview if the user cancels the system dialog.
-                var files=OpenFiles(key);
+                var files=OpenFiles(key,mini);
                 if(files==null)return Reply("cancelled");
-                return await Task.Run(()=>PreviewFiles(files,key,lifetime),lifetime);
+                return await Task.Run(()=>PreviewFiles(files,key,lifetime,mini),lifetime);
             }
             if(parts is ["ledger","commit"])
             {

@@ -25,7 +25,7 @@ function caption(action,symbol,label){
  return button(action,'<span class="winGlyph" aria-hidden="true">'+symbol+'</span>','glyph sys'+(action==='closeApp'?' x':''),'aria-label="'+label+'" title="'+label+'"');
 }
 const navTools=[
- ['daily','clock','今日动态'],['events','calendar','版本活动'],['draw','star','抽卡记录'],
+ ['events','calendar','动态活动'],['draw','star','抽卡记录'],
  ['screenshots','photo','游戏截图'],['sign','signMark','米游社签到']
 ];
 function navShortcuts(){
@@ -41,7 +41,7 @@ function navGame(){
  if(s.pane==='screenshots')return s.shotGame;
  return s.pane==='home'?s.g:undefined;
 }
-const navScrollAreas='.timeline,.dailyPage,.dataPage,.tableRows,.roleList,.checkRows,.shotScroll';
+const navScrollAreas='.timeline,.eventPoolList,.eventDailyCards,.dailyPage,.dataPage,.tableRows:not(.ledgerStrip),.roleList,.checkRows,.shotScroll';
 const navOffsets=()=>Array.from(page.querySelectorAll(navScrollAreas),el=>el.scrollTop);
 function navApplyOffsets(offsets){
  page.querySelectorAll(navScrollAreas).forEach((el,i)=>{if(offsets[i])el.scrollTop=offsets[i]});
@@ -68,7 +68,7 @@ function header(){
  const full=window.lacrDesktop?.maximized??!!document.fullscreenElement;
  const back=s.pane==='home'?'':button('page:home',icon('left',17)+'返回游戏','backGame','title="返回'+games[s.g].name+(s.navHistory?.length?'':' · Esc')+'"');
  const extra=window.lacrGames?.headerControl()??button('demo','设计预览','preview','title="预览首次启动、缺少组件等情况"');
- renderNavigation(bar,`<div class="barStart">${button('logo',img('brand.svg','','HOYO LACR+'),'brand','title="启动页"')}${back}</div>
+ renderNavigation(bar,`<div class="barStart">${button('logo',img('brand.svg','','HOYO LACR+'),'brand','title="返回游戏" aria-label="返回游戏"')}${back}</div>
  <div class="tools">${navShortcuts()}${extra?extra+'<span class="sep"></span>':''}${caption('min','&#xE921;','最小化')}${caption('max',full?'&#xE923;':'&#xE922;',full?'还原':window.lacrDesktop?'最大化':'全屏预览')}${caption('closeApp','&#xE8BB;',window.lacrGames?'关闭':'关闭预览')}</div>`);
 }
 function side(){
@@ -81,11 +81,71 @@ function side(){
  }).join('')}${button('library',`<span class="all"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.15" y="2.15" width="8.1" height="8.1" rx="2.55"/><rect x="14.25" y="2.65" width="7.1" height="7.1" rx="2.2"/><rect x="2.65" y="14.25" width="7.1" height="7.1" rx="2.2"/><rect x="13.75" y="13.75" width="8.1" height="8.1" rx="2.55"/></svg></span><span class="tip">全部游戏</span>`,'pick','aria-label="全部游戏"')}</div>
  <div class="divider"></div>${button('account',`<span class="accountFace">${avatar()}<i class="menuIcon">${icon('menu',13,2.4)}</i></span><span class="tip">账号与工具</span>`,'pick account'+(s.pane!=='home'?' active':''),'aria-label="米哈游账号与工具" aria-haspopup="dialog"')}`);
 }
+// A redraw replaces the entire record page. Keep the tab offset independent
+// of the vertical record list and reveal the active pool even with motion off.
+let poolTabObserver;
+function mountPoolTabs(previous){
+ poolTabObserver?.disconnect();
+ const bar=page.querySelector('.poolTabs');
+ if(!bar)return;
+ if(previous?.game===bar.dataset.game)bar.scrollLeft=previous.left;
+ function reveal(button){
+   if(!button||bar.scrollWidth<=bar.clientWidth)return;
+   const edge=parseFloat(getComputedStyle(bar).paddingLeft);
+   const start=button.offsetLeft-edge,end=button.offsetLeft+button.offsetWidth+edge;
+   if(start<bar.scrollLeft)bar.scrollLeft=start;
+   else if(end>bar.scrollLeft+bar.clientWidth)bar.scrollLeft=end-bar.clientWidth;
+ }
+ const selected=bar.querySelector('.on');
+ reveal(selected);
+ poolTabObserver=new ResizeObserver(()=>{
+   if(bar.isConnected)reveal(bar.querySelector(':focus-visible')||selected)
+ });
+ poolTabObserver.observe(bar);
+ bar.addEventListener('focusin',e=>{if(e.target.matches('.poolTab:focus-visible'))reveal(e.target)});
+ bar.addEventListener('keydown',e=>{
+   if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing)return;
+   const buttons=[...bar.querySelectorAll('button')],i=buttons.indexOf(e.target);
+   if(i<0)return;
+   const key={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:buttons.length-1}[e.key];
+   if(!Number.isInteger(key))return;
+   e.preventDefault();
+   const button=buttons[(key+buttons.length)%buttons.length];
+   act(button.dataset.do,e.isTrusted);
+   page.querySelector('.poolTabs .on')?.focus({preventScroll:true});
+ });
+ bar.addEventListener('wheel',e=>{
+   if(e.ctrlKey||bar.scrollWidth<=bar.clientWidth||Math.abs(e.deltaX)>=Math.abs(e.deltaY))return;
+   e.preventDefault();
+   bar.scrollLeft+=e.deltaY*(e.deltaMode===1?34:e.deltaMode===2?bar.clientWidth:1)
+ },{passive:false});
+ let drag;
+ bar.addEventListener('pointerdown',e=>{
+   if(e.pointerType!=='mouse'||e.button!==0||bar.scrollWidth<=bar.clientWidth)return;
+   drag={id:e.pointerId,x:e.clientX,left:bar.scrollLeft,scale:bar.offsetWidth/bar.getBoundingClientRect().width}
+ });
+ bar.addEventListener('pointermove',e=>{
+   if(e.pointerId!==drag?.id||!(e.buttons&1))return;
+   const dx=(drag.x-e.clientX)*drag.scale;
+   if(!bar.hasPointerCapture(e.pointerId)){
+     if(Math.abs(dx)<5)return;
+     bar.setPointerCapture(e.pointerId);
+     bar.classList.add('dragging')
+   }
+   bar.scrollLeft=drag.left+dx
+ });
+ const stop=()=>{drag=null;bar.classList.remove('dragging')};
+ for(const name of ['pointerup','pointercancel','lostpointercapture'])bar.addEventListener(name,stop);
+}
 function render(from){
  window.lacrDesktop?.remember(state);
  const s=state;
  const schedule=s.pane==='events'?[s.eventGame,s.eventTab,s.eventScope].join(':'):'';
  const scroll=schedule&&page.dataset.schedule===schedule?page.querySelector('.timeline')?.scrollTop:0;
+ const sameGame=schedule&&page.dataset.schedule?.split(':')[0]===s.eventGame;
+ const poolScroll=sameGame&&page.dataset.schedule.split(':')[1]===String(s.eventTab)?page.querySelector('.eventPoolList')?.scrollTop:0;
+ const noteScroll=sameGame?page.querySelector('.eventDailyCards')?.scrollTop:0;
+ const eventFocus=sameGame&&page.contains(document.activeElement)&&panelFocusSelector();
  if(!from&&s.pane==='home'&&page.className==='home'&&page.querySelector('.cover.'+s.g)
     &&!!page.querySelector('.cover.clean')===s.wall){
    header();side();
@@ -97,17 +157,31 @@ function render(from){
    page.className=s.pane;
    page.dataset.schedule=schedule;
    const drawFocus=s.pane==='draw'&&page.contains(document.activeElement)&&
-     document.activeElement.matches('[data-do=uids],[data-do=recordChooser],[data-do=choosePool]')&&panelFocusSelector();
+     document.activeElement.matches('[data-do=uids],[data-do=recordChooser],.poolTab,.logTools .segments button,.real')&&panelFocusSelector();
+   const tabs=s.pane==='draw'&&page.querySelector('.poolTabs');
+   const priorTabs=tabs&&{game:tabs.dataset.game,left:tabs.scrollLeft};
    page.innerHTML=s.pane==='home'?home():s.pane==='draw'?records():s.pane==='events'?events():s.pane==='daily'?daily():s.pane==='screenshots'?window.lacrShots.view():checkin();
+   mountPoolTabs(priorTabs);
    if(s.pane==='draw'){
      window.lacrLedger?.mounted?.();
      if(drawFocus)page.querySelector(drawFocus)?.focus({preventScroll:true});
    }
-   if(scroll)page.querySelector('.timeline').scrollTop=scroll;
+   if(s.pane==='events'){
+     if(scroll)page.querySelector('.timeline').scrollTop=scroll;
+     if(poolScroll&&page.querySelector('.eventPoolList'))page.querySelector('.eventPoolList').scrollTop=poolScroll;
+     if(noteScroll&&page.querySelector('.eventDailyCards'))page.querySelector('.eventDailyCards').scrollTop=noteScroll;
+     if(eventFocus)page.querySelector(eventFocus+':enabled')?.focus({preventScroll:true});
+   }
    if(s.pane==='home'){gameSwitch.display();updateNews()}
  }
+ // The home page keeps its toolbar during game changes and library refreshes.
+ if(s.pane==='home'&&!s.wall&&window.lacrGames?.isChina){
+   const tools=page.querySelector('.artTools'),shortcut=tools?.querySelector('.launcherShortcut');
+   if(!window.lacrGames.isChina(s.g))shortcut?.remove();
+   else if(tools&&!shortcut)tools.insertAdjacentHTML('afterbegin',officialShortcut());
+ }
  window.lacrMedia.sync();window.lacrPublic?.update();window.mys?.onPage();window.lacrShots?.update();window.lacrGifts?.sync?.();
- document.title='HOYO LACR+ · '+({home:games[s.g].name,draw:'抽卡记录',screenshots:'游戏截图',sign:'米游社签到',events:'活动',daily:'动态'})[s.pane]+(window.lacrGames?'':' · 设计预览');
+ document.title='HOYO LACR+ · '+({home:games[s.g].name,draw:'抽卡记录',screenshots:'游戏截图',sign:'米游社签到',events:'动态活动',daily:'动态'})[s.pane]+(window.lacrGames?'':' · 设计预览');
 }
 function navExporting(){
  if(window.lacrLedger?.saving){notify('正在保存抽卡记录，请稍候');return true}
@@ -148,10 +222,10 @@ function changePage(p,g,pointer=false,restore=null){
  if(p==='events'){
    const available=window.lacrPublic?.eventGames||recordGames;
    s.eventGame=available.includes(g||preferred)?g||preferred:'hk4e';
-   // A role's direct link opens all events. Changing the calendar's own game keeps its filters.
+   // A direct link opens the game tab. Changing games in place keeps the filter.
    const direct=before!=='events'&&!!g;
    s.eventTab=restore?.tab??(direct?0:s.eventTab??0);
-   s.eventScope=restore?.scope??(direct?0:s.eventScope??0);
+   s.eventScope=(restore?.scope??(direct?1:s.eventScope))===2?2:1;
  }
  s.wall=false;s.pane=p;render(from);motion.pageIn(before);
  if(restore)navRestore(restore.scroll);
@@ -184,12 +258,15 @@ page.addEventListener('pointermove',event=>{
 for(const type of ['keydown','focusout'])page.addEventListener(type,event=>{
  if(event.target.classList.contains('toolShortcut'))event.target.classList.remove('pointerMoved');
 });
+function officialShortcut(){
+ return edgeShortcut('official',icon('out',17),'官方启动器','launcherShortcut','aria-label="官方启动器" aria-description="更新与预下载"')
+}
 function home(){
  const s=state,g=s.g;
  return `<div class="cover ${g} ${s.wall?'clean':''}">
   <div class="gameMedia"></div>
   <div class="artTools">
-   ${!s.wall?edgeShortcut('official',icon('out',17),'官方启动器','launcherShortcut','aria-label="官方启动器" aria-description="更新与预下载"'):''}
+   ${!s.wall&&window.lacrGames?.isChina?.(g)!==false?officialShortcut():''}
    ${!s.wall&&window.lacrGifts?edgeShortcut('gifts',icon('gift',18),'兑换码','giftsShortcut','aria-label="兑换码"'):''}
    ${!s.wall&&window.lacrPublic?edgeShortcut('navVideo',icon('play',18),'继续播放','navVideo','aria-label="视频背景"'):''}
    ${edgeShortcut('wall',icon(s.wall?'eye':'hide',19),s.wall?'显示界面':'隐藏界面','wallShortcut',s.wall?'aria-label="返回游戏主页"':'aria-label="只看壁纸"')}

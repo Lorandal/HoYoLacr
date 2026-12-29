@@ -18,7 +18,8 @@ internal sealed partial class LaunchWindow
         var installed=typeof(LaunchWindow).Assembly.GetName().Version!;
         updates=new(preferencesRoot,installed,Reply,ApplyPack,
             ()=>!closed&&!failed&&ready&&notifyExportBusy==null&&!screenshotDialog&&
-                !ledger.HasUnfinishedWork&&!nativeBusy&&deferredAction==null&&!community.HasUnfinishedWork,Close,artworkReady:ArtworkReady);
+                !ledger.HasUnfinishedWork&&!nativeBusy&&deferredAction==null&&!community.HasUnfinishedWork,Close,
+            artworkReady:ArtworkReady,systemFonts:Fonts.HasCompleteSystemMiSans);
         artTimer.Tick+=(_,_)=>{
             artTimer.Stop();
             Interlocked.Exchange(ref artSignal,0);

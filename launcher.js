@@ -4,7 +4,7 @@ let newsMotionTimer;
 // never be replayed by returning from another dialog.
 const navChildren={
  account:['prefs','manage'],prefs:['demo','library','options','launcherPath','touchConsent','manage'],
- options:['dxHelp','warning','backgrounds','betterGiConsent','touchConsent'],
+ options:['dxHelp','warning','backgrounds','betterGiConsent','touchConsent','locate'],
  demo:['licenses'],manage:['roles','logout']
 };
 const navOrigins=new Map();
@@ -31,6 +31,16 @@ function act(action,trusted=false,pointer=false,restore=null){
  return result;
 }
 function dispatchAction(action,trusted,pointer,restore){
+ if(action==='logo'){
+   if(panel||state.pane==='home'&&!state.wall)return;
+   action='page:home'
+ }
+ if(action.startsWith('poolTab:')){
+   if(panel||state.pane!=='draw'||!page.querySelector('.poolTab[data-do="'+CSS.escape(action)+'"]'))return;
+   if(+action.slice(8)===state.pool)return;
+   action='pool:'+action.slice(8)
+ }
+ if(action==='dismiss'&&panel==='locate'&&navOrigins.get('locate')?.parent==='options')return navEscapePanel(trusted);
  if(action.startsWith('nav:')){
   const target=action.slice(4);
   if(panel||target===state.pane||!navTools.some(([id])=>id===target))return;
@@ -42,20 +52,17 @@ function dispatchAction(action,trusted,pointer,restore){
  if(['import','export'].includes(a)){s.format=0;s.backupAll=false;return show(a)}
  if(a==='roles'||a==='phoneOk'){s.chosen=new Set(s.logged?s.linked:roles.map(r=>r.g));return show('roles')}
  if(a==='options')s.pathOpen=false;
- if(['choosePool','math','unverified','manage','recordChooser','eventChooser','scanned','qrExpired','exportPreview','demo','first','options','prefs','library','account','official','launcherPath','locate','min','closeApp','logout','login','running','uids','import','importPreview','end'].includes(a)){
+ if(['math','unverified','manage','recordChooser','eventChooser','scanned','qrExpired','exportPreview','demo','first','options','prefs','library','account','official','launcherPath','locate','min','closeApp','logout','login','running','uids','import','importPreview','end'].includes(a)){
    if(a==='first')s.setup=new Set(detected);return show(a)
  }
  switch(a){
   case 'dismiss':return hide();
   case 'reset':return reset();
   case 'reopen':changePage('home',s.lastGame?g:[...s.available][0]||'hk4e');break;
-  case 'logo':show('splash');delay(()=>{if(panel==='splash')hide()},1700);break;
   case 'page':changePage(v,restore?.game,false,restore);break;
   case 'domain':changePage('draw',v);break;
-  case 'chooseScope':show('chooseScope');break;
-  case 'eventScope':s.eventScope=+v;hide();refresh();break;
+  case 'eventScope':if(s.pane==='events'&&!panel&&['1','2'].includes(v)&&+v!==s.eventScope){s.eventScope=+v;refresh()}break;
   case 'eventTab':s.eventTab=+v;refresh();break;
-  case 'event':s.eventIndex=+v;show('event');break;
   case 'events':changePage('events',v);break;
   case 'reloadDaily':s.fresh=true;refresh();notify('示例动态已刷新');break;
   case 'format':s.format=+v;refresh();break;
@@ -109,7 +116,7 @@ function dispatchAction(action,trusted,pointer,restore){
     flip(s[a],g);refresh();break;
   case 'accept':s.accepted=true;s[scenario].add(g);render();show('options');break;
   case 'real':s.raw=!s.raw;refresh();break;
-  case 'pool':if(panel==='choosePool')hide();s.pool=+v;refresh();break;
+  case 'pool':s.pool=+v;refresh();break;
   case 'history':s.history=v==='1';refresh();break;
   case 'uid':s.alt=v==='1';s.pool=0;hide();render();break;
   case 'importDone':s.imported.add(s.record);s.alt=true;s.pool=0;hide();render();notify('已模拟导入，记录未保存到本地');break;
@@ -138,11 +145,20 @@ function dispatchAction(action,trusted,pointer,restore){
     break;
  }
 }
+document.addEventListener('error',({target})=>{
+ if(!target?.matches?.('.spendAmount > img.spendCurrency'))return;
+ const label=document.createElement('small');
+ label.textContent=target.alt;
+ target.parentNode.append(label);
+ target.remove()
+},true);
 document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-do]');
  if(!b){
    if(e.target.classList.contains('veil')&&panel!=='end'&&!navExporting()){
-     if(panel==='touchConsent')show(touchReturnPanel());else hide()
+     if(panel==='touchConsent')show(touchReturnPanel());
+     else if(panel==='locate')navEscapePanel(e.isTrusted);
+     else hide()
    }
    return
  }
@@ -190,7 +206,7 @@ window.addEventListener('resize',fit);fit();
 const route=location.hash.substring(1).split('/');
 if(ids.includes(route[1]))state.g=route[1];
 if(['events','daily','draw','sign','screenshots'].includes(route[0]))changePage(route[0]);else render();
-if(['prefs','first','demo','account','options','library','splash'].includes(route[0]))show(route[0]);
+if(['prefs','first','demo','account','options','library'].includes(route[0]))show(route[0]);
 if(route[0]==='draw'&&route[1]==='beyond')act('domain:beyond');
 if(['partial','expired','guest','empty','update','missing'].includes(route[0]))act('scene:'+route[0]);
 if(['login','scanned','roles','manage','qrExpired'].includes(route[0])){

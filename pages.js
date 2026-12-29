@@ -31,7 +31,22 @@ function pullPortrait(g,hit,mark='star'){
 }
 function recordStrip(hits,kind,renderItem){
  if(window.lacrLedger?.strip)return window.lacrLedger.strip(hits,kind,renderItem);
- return '<div class="'+(kind==='chart'?'plot':'tableRows')+'">'+hits.map(renderItem).join('')+'</div>'
+ const rows=hits.map(renderItem).join('');
+ if(kind==='supply')return '<div class="tableRows">'+rows+'</div>';
+ return '<div class="'+(kind==='chart'?'plot chart':'tableRows list')+' vertical"><div class="ledgerTrack">'+rows+'</div></div>'
+}
+function poolTabs(g,all){
+ const short={
+   hk4e:['角色','武器','常驻','新手','集录'],hkrpg:['角色','光锥','常驻','始发','联动角色','联动光锥'],
+   nap:['独家','音擎','常驻','邦布','重映','回响'],bh3:['角色','装备','其他'],
+   beyond:['常驻','活动','其他'],hyg:['旧服饰','旧家具']
+ };
+ return '<div class="poolTabs" data-game="'+g+'" role="group" aria-label="切换卡池">'+genres(g).map((label,i)=>{
+   if(g==='hyg'&&i<2&&hygModern(g,all)&&!all.pools[i].total)return '';
+   const on=i===state.pool;
+   return button('poolTab:'+i,esc(short[g]?.[i]||label)+(on?'<i class="poolInk" aria-hidden="true"></i>':''),'poolTab'+(on?' on':''),
+     `aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(label)} · ${comma(all.pools[i].total)} 抽"`)
+ }).join('')+'</div>'
 }
 function supplyRecords(all,data,p){
  const i=state.pool,label=esc(genres('bh3')[i]||'其他补给'),hits=data.hits;
@@ -50,9 +65,10 @@ function supplyRecords(all,data,p){
  return `<div class="dataPage ledger">${dataHero()}
   <div class="splitSummary">${overview(all)}
   <section class="logGroup"><div class="logTitle"><div>
-   ${button('choosePool',label+icon('down',16),'poolTitle','title="切换补给分类"')}</div>
+   <h2 class="poolTitle">${label}</h2></div>
    <div class="logTools">${window.lacrLedger.detailButton(p.total)}</div></div>
-   ${entries||'<div class="noPlot">这个分类还没有记录'+button('choosePool','切换分类','textBtn')+'</div>'}
+   ${poolTabs('bh3',all)}
+   ${entries||'<div class="noPlot">这个分类还没有记录</div>'}
   </section>
   <section class="poolSummary"><div class="sumHead"><h2>分类统计</h2><span>${label}</span></div>
    <div class="readings">${readings.map(([k,n,unit])=>`<div class="reading"><span>${k}</span><strong>${comma(n)}<small>${unit}</small></strong></div>`).join('')}</div>
@@ -70,41 +86,55 @@ function records(){
  const label=genres(g)[index],pending=adjusted?p.tail:data.pending;
  const count=hits.length;
  const complete=adjusted||data.knownStart?count:Math.max(0,count-1);
- const meanPulls=complete&&!data.missing?(hits.reduce((a,b,i)=>i<complete?a+b.pulls:a,0)/complete).toFixed(1):'—';
+ const meanPulls=usesUp(g)?mean(adjusted?p.avg:p.hitAvg)??'—':
+   complete&&!data.missing?(hits.reduce((a,b,i)=>i<complete?a+b.pulls:a,0)/complete).toFixed(1):'—';
  const amount=material?hygAmounts(index):null;
  const value=hit=>material?hygQuantity(hit):hit.pulls;
  const unit=material?' 个':' 抽';
- const maximum=hits.reduce((a,x)=>Math.max(a,value(x)||0),1);
+ const scale=pullScale(g,index,adjusted,data);
+ const maximum=scale||Math.ceil(hits.reduce((a,x)=>Math.max(a,value(x)||0),1)/10)*10;
+ const starter=g==='nap'&&index===2&&data.knownStart&&!data.missing?data.hits.at(-1):null;
+ const figure=t=>t==null?'—':t+' <small>'+unit.trim()+'</small>';
  const pic=hit=>{
    const badge=!modern&&hit.up===true?`<sup class="upMark" aria-label="当期 UP" title="当期 UP${hit.release==='1'?' · 首发':hit.release==='2'?' · 复刻':''}">UP</sup>`:'';
-   return `<div class="recordFace">${pullPortrait(g,hit,opt.art[index]||'star')}${badge}</div>`
+   const fallback=s.history?`<span class="missingArtName" aria-hidden="true">${esc(hit.name)}</span>`:'';
+   return `<div class="recordFace${p.outcomes?.get(hit)?.radiance?' radiance':''}">${pullPortrait(g,hit,opt.art[index]||'star')}${fallback}${badge}</div>`
  };
  const row=(name,value,suffix)=>`<div class="reading"><span>${name}</span><strong>${value}${value==='—'?'':'<small>'+suffix+'</small>'}</strong></div>`;
- const plot=count?recordStrip(hits,s.history?'list':'chart',hit=>{
-   const t=value(hit),width=(t||0)/maximum*100,text=t==null?'—':t+unit,n=esc(hit.name);
-   if(s.history)return `<div class="recordRow" title="${fmtDate(hit.day)}　${n} · ${text}">${pic(hit)}<b>${n}</b><time>${fmtDate(hit.day)}</time><div class="track"><i style="width:${width}%"></i></div><strong>${text}</strong></div>`;
-   return `<div class="column" title="${fmtDate(hit.day)}　${n}${!modern&&hit.up?' · 当期 UP':''} · ${text}">
-   <div class="columnTop" style="--barH:${width}%"><b>${material?text:t??'—'}</b>${t==null?'':'<div class="bar"></div>'}</div>${pic(hit)}<span>${n}</span></div>`
+ const shown=s.history&&!material&&!data.missing&&pending>0&&(!adjusted||p.tailKnown!==false)?[{pity:true},...hits]:hits;
+ const plot=shown.length?recordStrip(shown,s.history?'list':'chart',hit=>{
+   if(hit.pity)return `<div class="recordRow pityCard"><span>已垫</span><strong>${figure(pending)}</strong></div>`;
+   const t=value(hit),width=drawBarWidth(t,maximum,hit===starter),text=t==null?'—':t+unit,n=esc(hit.name);
+   const long=!material&&t>70?' longPull':'';
+   const date=esc(fmtDate(hit.day)),tip=date+'　'+n+(!modern&&hit.up?' · 当期 UP':'')+' · '+text;
+   if(s.history)return `<div class="recordRow" title="${tip}">${pic(hit)}<b class="hitName">${n}</b><strong>${figure(t)}</strong></div>`;
+   return `<div class="column${long}" title="${tip}">${pic(hit)}
+   <div class="hitCaption"><span class="hitName">${n}</span></div>
+   <div class="columnTop" style="--barW:${width}%"><b>${figure(t)}</b>${t==null?'':'<div class="bar"></div>'}</div></div>`
  }):'';
  const readings=row('累计抽数',p.total,'抽')+(material?
    row('获得'+material,amount.total==null||!count?'—':comma(amount.total),'个')+
    row('每抽平均',mean(amount.avg)??'—','个')+row('单抽最多',amount.maximum??'—','个'):
    modern?row('不重复'+(index===1||index===4?'家具':'服饰'),p.targetCount,'件')+
    row('新物品平均抽数',mean(p.avg)??'—','抽')+row('距上次新物品',p.total?p.tail:'—','抽'):
-   row(rare+'次数',count,'次')+row(rare+'平均抽数',meanPulls,'抽')+row('距上次获得'+rare,p.total&&!data.missing?pending:'—','抽'));
+   row(rare+'次数',adjusted&&usesUp(g)?p.targetCount:count,'次')+row(rare+'平均抽数',meanPulls,'抽')+
+   row('距上次获得'+rare,p.total&&!data.missing&&(!adjusted||p.tailKnown!==false)?pending:'—','抽'));
  const reason=data.missing?'部分记录缺少等级':data.hits.length?'缺少完整的抽取周期':p.total?'现有记录中没有'+rare:'此卡池还没有记录';
- const emptyPlot=`<div class="noPlot">${reason}${button(adjusted?'real':'choosePool',adjusted?'查看原始记录':'切换卡池','textBtn')}</div>`;
+ const emptyPlot=`<div class="noPlot">${reason}${adjusted?button('real','查看原始记录','textBtn'):''}</div>`;
  return `<div class="dataPage ledger">${dataHero()}
- <div class="splitSummary">${overview(all)}
+ <div class="splitSummary historyBoard">
  <section class="logGroup">
- <div class="logTitle"><div>${button('choosePool',label+icon('down',16),'poolTitle','title="切换卡池"')}<small>${material?material+'数量':adjusted?(modern?rare+'抽数':'真实抽数'):rare+'记录'}</small></div>
- <div class="logTools">${window.lacrLedger?.detailButton?.(p.total)||''}<div class="segments">${tag('history:0',icon('chart',17)+'图表',!s.history)}${tag('history:1',icon('list',17)+'列表',s.history)}</div></div></div>
+ <div class="logTitle"><div><h2 class="poolTitle">${esc(label)}</h2><small>${material?material+'数量':adjusted?(modern?rare+'抽数':'真实抽数'):rare+'记录'}</small></div>
+ <div class="logTools">${window.lacrLedger?.detailButton?.(p.total)||''}<div class="segments">${tag('history:0',icon('chart',17)+'图表',!s.history)}${tag('history:1',icon('grid',17)+'卡片',s.history)}</div></div></div>
+ ${poolTabs(g,all)}
  ${plot||emptyPlot}
  </section>
+ <div class="ledgerStats">
+ ${overview(all,true)}
  <section class="poolSummary">
- <div class="sumHead"><h2>卡池明细</h2><span>${s.updated.has(key())?'刚刚更新':label}</span></div>
+ <div class="sumHead"><div><h2>卡池明细</h2>${g==='hk4e'&&index===0?button('math','捕获明光（推定） '+(p.radiance==null?'—':p.radiance+' 次'),'radianceTotal','title="统计说明"'):''}</div><span>${s.updated.has(key())?'刚刚更新':label}</span></div>
  <div class="readings">${readings}</div>
- </section></div></div>`
+ </section></div></div></div>`
 }
 function empty(k,t,desc,act,action){
  return `<section class="empty"><span>${icon(k,42,1.5)}</span><h2>${t}</h2>${desc?'<p class="emptyDetail">'+desc+'</p>':''}${button(act,action,'primary')}</section>`;
@@ -167,58 +197,74 @@ const schedules={
 };
 function fmtDate(i){if(typeof i==='string')return i.slice(0,10).replaceAll('-','/');const d=new Date(2026,11,27+i);return (d.getMonth()+1)+'/'+String(d.getDate()).padStart(2,'0')}
 const eventPic=(g,id)=>typeof id==='number'?news[g].pictures[id].file:id;
-const eventScopes=['全部活动','游戏活动','社区活动'];
-const matchesScope=outside=>!state.eventScope||state.eventScope===(outside?2:1);
-function calendarMonth(month,year){
- return '<div class="calendarMonth"><h2>'+month+' 月 <small>'+year+'</small></h2>'+
-   button('chooseScope',eventScopes[state.eventScope||0]+icon('down',14),'eventFilter','title="筛选活动类型" aria-haspopup="dialog"')+'</div>';
-}
+const matchesScope=outside=>(state.eventScope===2)===!!outside;
 function gameHeading(label,name,action){
  const chooser=button(action,name+'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.8 9.5a.8.8 0 0 1 .62-1.3h9.16a.8.8 0 0 1 .62 1.3l-4.58 5.56a.8.8 0 0 1-1.24 0z" fill="currentColor"/></svg>','eventChoice','title="切换游戏" aria-haspopup="dialog"');
  return `<h1 class="gameHeading">${label}<span aria-hidden="true"> · </span>${chooser}</h1>`
 }
 function eventHeading(g,t,reload=''){
- return `<div class="pageHead">${gameHeading('版本活动',games[g].name,'eventChooser')}
- <div>${window.lacrGifts?edgeShortcut('gifts',icon('gift',18),'兑换码','eventGifts','aria-label="兑换码"'):''}${reload}<div class="segments">${['全部','进行中','即将开始'].map((txt,i)=>tag('eventTab:'+i,txt,i===t)).join('')}</div></div></div>`
+ const tools=(window.lacrGifts?edgeShortcut('gifts',icon('gift',18),'兑换码','eventGifts','aria-label="兑换码"'):'')+reload;
+ return `<div class="pageHead">${gameHeading('动态活动',games[g].name,'eventChooser')}
+ <div>${tools?'<div class="eventActions">'+tools+'</div>':''}<div class="segments">${['全部','进行中','即将开始'].map((txt,i)=>tag('eventTab:'+i,txt,i===t)).join('')}</div></div></div>`
 }
-function eventCategory(category){
- return !category||['活动','限时活动','限时参与','游戏活动','游戏内活动','社区活动'].includes(category)?'':esc(category);
-}
-function eventName(art,title,category,outside){
- return `<span class="eventName">${art}<span><b>${esc(title)}</b><small><em class="${outside?'outside':'inside'}">${outside?'社区活动':'游戏活动'}</em>${eventCategory(category)}</small></span></span>`
+function eventName(art,title){
+ return `<span class="eventName">${art}<span><b>${esc(title)}</b></span></span>`
 }
 function eventSource(url){
- return typeof url==='string'&&/^https:\/\/(?:www\.miyoushe\.com\/(?:ys|sr|zzz|planet|bh3)\/article\/\d{1,17}\/?|(?:(?:sr|zzz)\.mihoyo\.com\/news|www\.bh3\.com\/news\/693)\/[1-9]\d{0,16})$/.test(url);
+ return typeof url==='string'&&/^https:\/\/(?:www\.miyoushe\.com\/(?:ys|sr|zzz|planet|bh3)\/article\/[1-9]\d{0,16}\/?|(?:(?:sr|zzz)\.mihoyo\.com\/news|www\.bh3\.com\/news\/693)\/[1-9]\d{0,16})$/.test(url);
 }
-function eventRowLink(row,url,title){
- if(!eventSource(url))return row;
- return '<div class="navEvent">'+row+'<a class="navEventLink" target="_blank" rel="noopener noreferrer" href="'+esc(url)+
-  '" aria-label="查看原文 · '+esc(title)+'" title="在浏览器中查看原文">查看原文'+icon('out',14)+'</a></div>';
+function eventCard(body,url,title,poolArt=null){
+ const linked=eventSource(url),caption=esc(title),pool=poolArt!==null;
+ const attrs=linked?' href="'+esc(url)+'" target="_blank" rel="noopener noreferrer"':'';
+ if(pool)body+=linked?'<a class="poolLink navExternal"'+attrs+' aria-label="'+caption+'">'+poolArt+'</a>':poolArt;
+ const card=linked&&!pool?'<a class="eventRow navExternal" title="'+caption+'"'+attrs+'>'+body+'</a>':
+   '<article class="eventRow" title="'+caption+'">'+body+'</article>';
+ return '<div class="navEvent">'+card+'</div>'
+}
+const poolLabels={hk4e:'祈愿',hkrpg:'跃迁',nap:'调频',hyg:'星海唤舟',bh3:'补给'};
+function eventBoard(g,tab,reload,pools,other,daily,error='',poolError=''){
+ const scope=state.eventScope===2?2:1;
+ const kinds=['游戏活动','社区活动'].map((name,i)=>tag('eventScope:'+(i+1),name,scope===i+1,'eventFilter')).join('');
+ const blank=msg=>'<p class="noEvents">'+esc(msg)+'</p>';
+ return '<div class="eventsPage">'+eventHeading(g,tab,reload)+'<div class="eventBoard noteRight"><aside class="eventSide">'+
+   '<section class="eventPools"><div class="eventTools"><h2>'+poolLabels[g]+'</h2></div><div class="eventPoolList">'+
+   (pools||blank(poolError||'暂无符合筛选条件的卡池。'))+'</div></section>'+
+   '<section class="eventDaily">'+daily+'</section></aside>'+
+   '<section class="timeline"><div class="eventTools"><div class="eventKinds segments">'+kinds+'</div></div>'+
+   '<div class="eventCards">'+(other||blank(error||'暂无符合筛选条件的活动。'))+'</div></section></div></div>'
+}
+function eventClock(begin,end,now,afterUpdate=false){
+ if(now>=end)return '已结束';
+ const future=begin>now;
+ if(future&&afterUpdate)return '更新后开启';
+ const secs=Math.ceil(((future?begin:end)-now)/1000),days=Math.floor(secs/86400);
+ const pair=n=>String(Math.floor(n)).padStart(2,'0');
+ return (future?'距开启 ':'距结束 ')+(days?days+' 天 ':'')+pair(secs%86400/3600)+':'+pair(secs%3600/60)+':'+pair(secs%60)
+}
+function eventTiming(begin,end,now,period,afterUpdate=false){
+ const soon=now>=begin&&now<end&&end-now<=172800000;
+ return '<span title="'+esc(period)+'" aria-description="'+esc(period)+'" class="until'+(soon?' soon':'')+'" data-begin="'+begin+
+  '" data-end="'+end+'"'+(afterUpdate?' data-after-update="true"':'')+'>'+eventClock(begin,end,now,afterUpdate)+'</span>'
 }
 function sampleEventSource(g,i,pic){
  return typeof pic==='number'?news[g].pictures[pic].link:g==='hk4e'&&i===0?news[g].groups[1][0].link:null;
 }
 function events(){
  if(window.lacrPublic)return window.lacrPublic.events();
- const s=state,g=s.eventGame,t=s.eventTab||0;
- const matches=([,type,start,end])=>matchesScope(!/祈愿|跃迁|频段|联动主题/.test(type))&&(t===0||(t===1&&start<=0&&end>=0)||(t===2&&start>0));
- const days=Array.from({length:18},(_,i)=>i-4);
- const list=schedules[g].map((item,i)=>[item,i]).filter(([item])=>matches(item));
- return `<div class="eventsPage">${eventHeading(g,t)}
- <div class="timeline">
- <div class="calendarHead">${calendarMonth(12,2026)}<div class="dates">${days.map(d=>`<span class="${d===0?'today':''}">${d===0?'今':d===5?'1/1':Number(fmtDate(d).split('/')[1])}</span>`).join('')}</div></div>
- ${!list.length?'<p class="noEvents">暂无符合条件的活动。</p>':list.map(([[n,type,start,end,pic],i])=>{
- const inFuture=start>0;
- const begin=Math.max(-4,start),finish=Math.min(13,end);
- const row=button('event:'+i,`${eventName(img(eventPic(g,pic)),n,type,!/祈愿|跃迁|频段|联动主题/.test(type))}
- <span class="lane"><span class="runBar c${i%4}" style="grid-column:${begin+5}/${finish+6}">${finish-begin>=3?fmtDate(start)+' – '+fmtDate(end):''}</span></span>
- <span class="until ${end<=2?'soon':''}">${inFuture?start+' 天后开始':'剩余 '+end+' 天'} ${icon('right',16)}</span>`,'eventRow');
- return eventRowLink(row,sampleEventSource(g,i,pic),n)
- }).join('')}</div></div>`
-}
-function activityDetail(){
- const g=state.eventGame,[n,type,start,end,pic]=schedules[g][state.eventIndex];
- const url=sampleEventSource(g,state.eventIndex,pic);
- const link=url?`<a class="textBtn newsSource" href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文 ↗</a>`:'';
- return `<div class="modal eventModal">${img(eventPic(g,pic),'eventBanner')}<h2>${esc(n)}</h2><p class="eventMeta">${games[g].name} · ${/祈愿|跃迁|频段|联动主题/.test(type)?'游戏活动':'社区活动'} · ${type}<br>${fmtDate(start)} – ${fmtDate(end)}　示例日程</p>${link}${pair('dismiss','返回','go:'+g,'游戏主页')}</div>`
+ const g=state.eventGame,t=state.eventTab||0,start=Date.UTC(2026,11,26,16);
+ let pools='',other='';
+ schedules[g].forEach(([n,type,from,to,pic],i)=>{
+   const pool=/祈愿|跃迁|频段/.test(type),outside=!pool&&!type.includes('联动主题');
+   if(t===1&&(from>0||to<0)||t===2&&from<=0||!pool&&!matchesScope(outside))return;
+   const art=img(eventPic(g,pic),pool?'poolCover':'');
+   const body=pool?'<b class="poolName">'+esc(n)+'</b>':eventName(art,n);
+   const period=fmtDate(from)+' – '+fmtDate(to);
+   const card=eventCard(body+eventTiming(start+from*86400000,start+(to+1)*86400000-1,start,period),sampleEventSource(g,i,pic),n+' · '+period,pool?art:null);
+   if(pool)pools+=card;else other+=card
+ });
+ const sample=dailySamples[g],role=myRoles().find(r=>r.g===g);
+ const note=connected()&&role&&sample?'<article class="note"><div class="noteName">'+esc(role.nick)+'</div><div class="noteRows">'+
+   [[sample[0],sample[1]+' / '+sample[2]],...sample[4]].map(([l,t])=>'<div>'+esc(l)+'<b>'+esc(t)+'</b></div>').join('')+'</div></article>':
+   button(connected()?'roles':'login',connected()?'选择游戏角色':'登录后查看便笺','textBtn');
+ return eventBoard(g,t,'',pools,other,'<div class="eventTools eventDailyHead"><h2>便笺</h2></div><div class="eventDailyBody eventDailyCards">'+note+'</div>')
 }

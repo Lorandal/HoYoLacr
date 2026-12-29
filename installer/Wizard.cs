@@ -237,7 +237,7 @@ internal sealed class Wizard
         Show("Summary", remove);
         Label("Summary", "仅移除启动器和快捷方式，保留游戏、账号资料、设置和抽卡记录。");
         Label("Notice",
-            (fonts ? "已内置 MiSans 字库，许可见安装目录下的 Fonts 文件夹。" : "首次打开按需从小米官网下载 MiSans 字库（约 26 MB），许可见「关于启动器」。") +
+            (fonts ? "已内置 MiSans 字库，许可见安装目录下的 Fonts 文件夹。" : "如电脑缺少 MiSans 字体或字重不全，首次启动时会自动下载字库（约 26 MB）。字体许可详见「关于启动器」。") +
             "\n使用字体须遵守《MiSans 字体知识产权许可协议》。");
     }
 
@@ -297,7 +297,10 @@ internal sealed class Wizard
             "94B7F457A79D8909AB3F5550CFADBDEF6AF263E7FE346A44F9F19A4DEBC87269" } },
         { "0.5.0.56", new[] { "58C80A6AF1B947E1AECD4377A3E0B7A2F542A6DE252BF4499FFECED23C045197",
             "92F35A011F12A5A2CBF13D049CBC3C6906ED490EEDE6C3F34692781CDEA5674C",
-            "63542CB942A0A951437BC2B6CBB8937FE254F518CDA01DDE7C1F1701E5FD9DF2" } }
+            "63542CB942A0A951437BC2B6CBB8937FE254F518CDA01DDE7C1F1701E5FD9DF2" } },
+        { "0.5.0.57", new[] { "1639E25FC7E0C9B201787E9E35A8CB0E00143D19F9D929641586C78B318E2CF2",
+            "724A884DD3F627ACC60C5A4168FE8BD12400A9E31C2FB507696DEC82AAF71C6B",
+            "B7735ABD30273E1E9797020ED5D774C44DC7936107CCB77FC706C5E22B65994F" } }
     };
 
     private static string Hash(Stream input)

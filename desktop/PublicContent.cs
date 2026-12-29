@@ -32,8 +32,9 @@ internal sealed record Edition(string? image=null, string? theme=null, string? u
 internal sealed record Headline(string title, string link, string date);
 internal sealed record Banner(string url,string link);
 internal sealed record Bulletin(List<Headline>[] groups,List<Banner> pictures);
+internal sealed record EventUnit(string item,string name,string category,string? art);
 internal sealed record EventInfo(string title, string category, string start, string end, string text, string? image,
-    bool outside=false,string? link=null,string? startNote=null,string feed="game");
+    bool outside=false,string? link=null,string? startNote=null,string feed="game",EventUnit[]? lineup=null,string? backupImage=null);
 internal sealed record EventPage(List<EventInfo> events,bool gameOffline,bool communityOffline,bool bannersOffline);
 
 internal sealed partial class PublicContent
@@ -368,12 +369,36 @@ internal sealed partial class PublicContent
         string url=$"https://{host}.mihoyo.com/common/{game.Biz}/announcement/api/getAnnContent?game={game.Key}&game_biz={game.Biz}"
             +$"&lang=zh-cn&bundle_id={game.Biz}&level=60&platform=pc&region={server}&uid=0";
         var local=game.Key=="bh3" ? Read(HonkaiNewsUrl,d=>ParseHonkaiEvents(d,now)) :
-            host.Length==0 ? Task.FromResult<List<EventInfo>?>(null) : Read(url,d=>ParseEvents(d,now));
+            host.Length==0 ? Task.FromResult<List<EventInfo>?>(null) :
+            Read(url,d=>game.Key=="hyg"?ParsePlanetEvents(d,now):ParseEvents(d,now));
         var social=Read($"https://bbs-api.miyoushe.com/painter/wapi/getNewsList?gids={CommunityId(game)}&type=2&page_size=30&last_id=",d=>ParseCommunity(game,d,now));
-        var banners=BannerUrl(game.Key) is string cms ? Read(cms,d=>ParseBannerEvents(game,d,now)) :
+        JsonElement cmsData=default;
+        var banners=game.Key=="hyg"?PlanetBanners(game,now,ct):
+            BannerUrl(game.Key) is string cms ? Read(cms,d=>{cmsData=d;return ParseBannerEvents(game,d,now);}) :
             Task.FromResult<List<EventInfo>?>([]);
-        await Task.WhenAll(local,social,banners).ConfigureAwait(false);
-        return CombineSources(await local,await social,await banners,now);
+        var wiki=WikiBanners(game,now,ct);
+        var activities=WikiActivities(game,now,ct);
+        var signals=game.Key=="nap"?ReadSignalPost(banners,now,ct):null;
+        await Task.WhenAll(local,social,banners,wiki,activities).ConfigureAwait(false);
+        var a=await local;
+        var b=await banners;
+        if(game.Key=="hyg")(a,b)=MergePlanetEvents(a,b);
+        if(game.Key is "hk4e" or "hkrpg" or "nap"){
+            if(cmsData.ValueKind==JsonValueKind.Object)a=MergeWikiActivityCms(game,a,cmsData,now);
+            a=MergeWikiActivities(game.Key,a,await activities);
+            b=MergeWikiBanners(game.Key,b,await wiki);
+        }
+        var page=CombineSources(a,await social,b,now);
+        // Match duplicate notices under their original title before splitting the illustrated sections.
+        if(signals!=null)
+        {
+            var (entry,post)=await signals.ConfigureAwait(false);
+            if(post.ValueKind==JsonValueKind.Object)
+                return page with {events=SignalCards(page.events,entry,post)};
+        }
+        if(game.Key!="hkrpg"||cmsData.ValueKind!=JsonValueKind.Object)return page;
+        var warps=WarpCards(page.events,cmsData,await wiki);
+        return page with {events=await WarpTopicPictures(warps,cmsData,ct).ConfigureAwait(false)};
     }
 
     internal static EventPage CombineSources(List<EventInfo>? ann,List<EventInfo>? community,
@@ -383,7 +408,23 @@ internal sealed partial class PublicContent
         // Prefer official card-pool entries with source links when an identical
         // period also occurs in the general announcement feed.
         var pools=(banners??[]).Select(e=>e with {feed="banners"}).ToArray();
-        bool HasDetails(EventInfo e) => !e.outside && e.category is "跃迁" or "调频" &&
+        // An announcement can record an update day, while the encyclopedia
+        // gives the actual opening time. The two simultaneous wishes are
+        // distinct, so a date match alone must never remove one of them.
+        var merged=new HashSet<EventInfo>();
+        for(int i=0;i<pools.Length;i++)
+        {
+            var pool=pools[i];
+            if(pool.category!="祈愿"||pool.outside)continue;
+            var matches=(ann??[]).Where(e=>!e.outside&&e.category==pool.category&&
+                SameDay(e,pool)&&e.end==pool.end&&(e.start==pool.start||e.startNote!=null)&&
+                (e.title==pool.title||e.title.StartsWith(pool.title+"：",StringComparison.Ordinal)||
+                 e.title.StartsWith(pool.title+":",StringComparison.Ordinal))).Take(2).ToArray();
+            if(matches.Length!=1||!merged.Add(matches[0]))continue;
+            var match=matches[0];
+            pools[i]=pool with {text=match.text,image=pool.image??match.image,link=pool.link??match.link};
+        }
+        bool HasDetails(EventInfo e) => merged.Contains(e)||!e.outside && e.category is "跃迁" or "调频" &&
             pools.Any(p=>p.category==e.category && p.start==e.start && p.end==e.end &&
                 p.title.StartsWith(e.title+" · ",StringComparison.Ordinal));
         var game=pools.Concat((ann??[]).Where(e=>!HasDetails(e)));

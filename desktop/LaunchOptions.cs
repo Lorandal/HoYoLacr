@@ -9,7 +9,7 @@ namespace Lacr;
 [Flags]
 internal enum Mode { Normal = 0, Fps = 1, Mobile = 2, Both = Fps | Mobile, DirectX12 = 4, Touch = 8, TouchDx12 = Touch | DirectX12, TouchFps = Touch | Fps }
 
-internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool AlternateTouch=false)
+internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool AlternateTouch=false, bool KeepHdr=true)
 {
     internal static LaunchOptions? Parse(string command)
     {
@@ -21,6 +21,8 @@ internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool Alte
             ("hk4e" or "hkrpg" or "hyg", "fps") => new(game, Mode.Fps),
             ("hk4e" or "hkrpg", "mobile") => new(game, Mode.Mobile),
             ("hk4e" or "hkrpg", "both") => new(game, Mode.Both),
+            ("hk4e", "fpsNoHdr") => new(game, Mode.Fps, KeepHdr:false),
+            ("hk4e", "bothNoHdr") => new(game, Mode.Both, KeepHdr:false),
             ("hk4e", "mobileAlt") => new(game, Mode.Mobile, true),
             ("nap", "dx12") => new(game, Mode.DirectX12),
             ("hk4e" or "hkrpg" or "nap" or "hyg", "touch") => new(game, Mode.Touch),

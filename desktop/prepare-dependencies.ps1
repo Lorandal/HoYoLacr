@@ -29,10 +29,10 @@ $artifacts = @(
         SHA256 = '1643f825fb5983501d36cea752b5574710bf5c1e7e41150d71fcdb4fff78271c'
     }
     @{
-        Name = 'TouchUILaunch-v0.6.3-win-x64-standard.zip'
-        Release = 'Jerry12228/TouchUILaunch/releases/download/0.6.3'
-        Size = 734348
-        SHA256 = '2ea4620f27d9eb192fda807da6cd3fb6bae067ad24007f6dd290c1c23393a14d'
+        Name = 'TouchUILaunch-v0.7.0-win-x64-standard.zip'
+        Release = 'Jerry12228/TouchUILaunch/releases/download/0.7.0'
+        Size = 816632
+        SHA256 = '437f1c434f2c60a138609e363d9ee806a80e63a5e0e272ecfc683a2a0b5cff65'
     }
 )
 

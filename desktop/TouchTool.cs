@@ -82,13 +82,13 @@ internal sealed class TouchPreferences(string? root)
 
 internal sealed class TouchTool : IDisposable
 {
-    internal const string Version = "0.6.3";
+    internal const string Version = "0.7.0";
     internal const string ProgramName = "TouchUILaunch.exe";
     private const string LibraryName = "TouchUILaunch.dll";
-    private const string Archive = "TouchUILaunch-v0.6.3-win-x64-standard.zip";
-    private const string ArchiveHash = "2EA4620F27D9EB192FDA807DA6CD3FB6BAE067AD24007F6DD290C1C23393A14D";
-    private const string ProgramHash = "3A0E211BC5885EE39BFED9EEA95BCCDB084BCA962D2C37E02D4763273EDF4347";
-    private const string LibraryHash = "CB870C6A2DA9A54C44E6803B0B433847786EE73E3DF3688F12ABBA689FCFE066";
+    private const string Archive = "TouchUILaunch-v0.7.0-win-x64-standard.zip";
+    private const string ArchiveHash = "437F1C434F2C60A138609E363D9EE806A80E63A5E0E272ECFC683A2A0B5CFF65";
+    private const string ProgramHash = "F4FF443AF7DEE048B4088FC80C36C2676D8542128BF78D70F44AE783597364FC";
+    private const string LibraryHash = "6F30628FE2533D0F3FA3D5987DFE6CA2C2173F6355503E3318B448D4D02BA39F";
     private readonly FileStream program, library;
     internal string PathName => program.Name;
     internal bool Unchanged => WindowsTrust.SamePath(program) && WindowsTrust.SamePath(library);
@@ -135,7 +135,7 @@ internal sealed class TouchTool : IDisposable
     private static string Notices(ZipArchive zip)
     {
         var text = new StringBuilder($"TouchUILaunch {Version} · Standard\nhttps://github.com/Jerry12228/TouchUILaunch/tree/{Version}\n");
-        foreach (string name in new[] { "THIRD-PARTY-NOTICES.txt", "LICENSE", "licenses/gi_sr/LICENSE.txt", "licenses/hde64/LICENSE.txt", "licenses/minhook/LICENSE.txt" })
+        foreach (string name in new[] { "DISCLAIMER.md", "THIRD-PARTY-NOTICES.txt", "LICENSE", "licenses/gi_sr/LICENSE.txt", "licenses/hde64/LICENSE.txt", "licenses/minhook/LICENSE.txt" })
             text.AppendLine(name).AppendLine(Encoding.UTF8.GetString(Read(zip, name)));
         return text.ToString();
     }

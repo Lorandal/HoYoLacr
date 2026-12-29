@@ -59,7 +59,7 @@
     if(stats.has(item))return stats.get(item);
     const results=item.pools.map((p,i)=>{
       const mode=game==='hyg'&&!hygMaterial(i)?'new':usesUp(game)&&i<2?'up':'all';
-      const r=cycleStats(p,mode);
+      const r=cycleStats(p,mode,game,i);
       if(p.missing){r.wins=r.losses=r.maxWin=r.maxLoss=0;r.avg=null;r.cycles=[]}
       return r
     });
@@ -72,7 +72,8 @@
     return state.record==='beyond'?'常驻、活动和其他分开统计':'本机记录 · '+count()+' 个 UID';
   }
   function scope(){
-    let note='按游戏和 UID 分别统计。首个周期起点不明时，仅显示已知抽数，不计入平均值。';
+    let note='按游戏和 UID 分别统计。';
+    if(!usesUp(state.record))note+='首个周期起点不明时，仅显示已知抽数，不计入平均值。';
     if(state.record==='beyond')note+='类型 20012 和 20022 归入「其他颂愿」，不计入常驻和活动。';
     else if(state.record==='nap')note+='独家重映和音擎回响各自计算保底。';
     else if(state.record==='hkrpg')note+='联动跃迁独立计数。';
@@ -109,6 +110,8 @@
     return empty('star','还没有'+logName()+'记录','在'+(playing?caption(sideGame()):'游戏')+'中打开'+logName()+'记录，等列表加载完再更新。','sync','更新记录')
   }
   const reference='<a href="https://uigf.org/zh/standards/UIGF.html" target="_blank" rel="noopener noreferrer">UIGF 格式说明 ↗</a>';
+  const napStatsLink='<a class="textBtn" href="https://act.mihoyo.com/zzz/event/gacha-record/index.html?game_biz=nap_cn&amp;mhy_auth_required=1&amp;mhy_presentation_style=fullscreen&amp;utm_source=media&amp;utm_medium=mys&amp;utm_campaign=icon" target="_blank" rel="noopener noreferrer">查看官方调频统计 ↗</a>';
+  const filePick=q=>q.startsWith('pick:')||q==='pickMini:hk4e';
   const fileLimits='每次最多 100 个文件，单个不超过 48 MiB，合计不超过 96 MiB。';
   const ledgerInfo=body=>'<span class="ledgerInfo">'+body+'</span>';
   const methodNames={wishQr:'米游社扫码读取',wishAccount:'用当前账号读取',link:'官方记录链接',activity:'PowerShell 读取'};
@@ -117,9 +120,9 @@
   // update. It must never occupy the file picker or the ledger request slot.
   let importSession=null,importSerial=0;
   const checksAccount=key=>['hk4e','beyond','nap'].includes(key);
-  function openImport(){
+  function openImport(statsPage=false,mini=false){
     const key=state.record;
-    if(Object.hasOwn(historyNames,key))importSession={key,serial:++importSerial};
+    if(Object.hasOwn(historyNames,key))importSession={key,serial:++importSerial,statsPage:key==='nap'&&statsPage,mini:key==='hk4e'&&mini};
     show('import');
     if(importSession)host.postMessage('wishImport:'+key+':'+importSession.serial);
   }
@@ -141,19 +144,19 @@
     const menu=currentImport();
     if(!menu?.offer||menu.offer.id||request||cancelled)return;
     releaseImport();
-    openImport();
+    openImport(menu.statsPage);
   }
-  function returnToImport(){
+  function returnToImport(statsPage=false){
     selectReadAll(attempt.readAll?state.record:'');
     attempt=null;
-    openImport();
+    openImport(statsPage);
   }
   function readFromImport(method){
     const menu=currentImport();
-    if(!menu||request||cancelled)return;
+    if(!menu||menu.mini||request||cancelled)return;
     const {key,offer}=menu,wish=method==='wishQr'||method==='wishAccount';
     if(wish&&!(method==='wishQr'?offer?.qr:offer?.account))return;
-    attempt={game:key,method,readAll:readAllFor===key};
+    attempt={game:key,method,readAll:readAllFor===key,statsPage:menu.statsPage};
     selectReadAll();
     releaseImport(wish);
     runUpdate(method+':'+(wish?offer.id:key)+(attempt.readAll?':all':''));
@@ -164,8 +167,15 @@
     if(isExtra(key))return title('导入记录')+group('',row('pickDraw','选择记录文件','可多选','import',
       key==='hyg'?'LACR 备份或 Lotus 单人记录库（gacha.sqlite）':'LACR 本地备份',fileAttrs));
     const menu=currentImport(),offer=menu?.offer;
+    if(menu?.mini)return title('从小程序导入')+group('提瓦特小助手',
+      row('pickMini','选择已导出的文件','UIGF','import','',fileAttrs))+
+      '<p class="sectionNote">在提瓦特小助手中选择「我要导出UIGF抽卡记录文件」，验证 UID 后导出文件，再回到这里选择文件。</p>'+
+      '<p class="sectionNote"><a href="https://www.lelaer.com/uigf.php" target="_blank" rel="noopener noreferrer">前往导出记录 ↗</a><br>将打开第三方网站，启动器不会向其发送账号信息。</p>'+
+      button('miniBack','返回上一步','secondary full',off());
+    const tip=menu?.statsPage?'<p class="sectionNote" role="status">这是官方调频统计页，无法直接导入明细。'+
+      (offer?.qr||offer?.account?'请改用'+[offer.qr?'米游社扫码':'',offer.account?'当前账号':''].filter(Boolean).join('或')+'读取。':'')+'</p>':'';
     const waiting=menu&&checksAccount(key)&&!offer?'<span role="status"> · 正在检查读取方式…</span>':'';
-    const direct=group(drawName()+' · 正式服'+waiting,
+    const direct=group(drawName()+' · 正式服'+waiting+(key==='nap'&&!waiting?'　'+napStatsLink:''),
       (offer&&!offer.id?row('checkImport','米游社读取暂不可用','重新检查','reload','',off()):'')+
       (offer?.qr?row('wishQr',methodNames.wishQr,'','qr','',off()):'')+
       (offer?.account?row('wishAccount',methodNames.wishAccount,'','user','',off()):'')+
@@ -174,7 +184,8 @@
       toggle('importReadAll','本次全部读取',readAllFor===key,'',!!request));
     let rows=known?row('importLocal',known,'','import','',off()):'';
     rows+=row('syncAll','同时从四款工具导入','','folder','原神、崩坏：星穹铁道、绝区零、千星奇域',off());
-    return title('导入记录')+direct+group('从文件导入',row('pickDraw','选择记录文件','可多选','import','UIGF 4.0–4.2、GIGF 2.x / 3.0、SRGF 1.0、LACR 备份',fileAttrs))+
+    return title('导入记录')+tip+direct+group('从文件导入',row('pickDraw','选择记录文件','可多选','import','UIGF 4.0–4.2、GIGF 2.x / 3.0、SRGF 1.0、LACR 备份',fileAttrs)+
+      (key==='hk4e'?row('miniImport','从小程序导入','提瓦特小助手','folder','',off()):''))+
       group('从本机软件导入',rows)+'<p class="sectionNote">仅在本机处理。确认后才合并，不修改原文件。'+reference+'</p>';
   }
   const historyNames={
@@ -326,7 +337,7 @@
     const starting=state.pending?.has(product),busy=starting||state.running.has(product);
     // A stale ready flag can coexist with a failed installation check. Only
     // offer a fresh lookup when the library went from missing to ready.
-    const ready=state.available?.has(product)&&!state.update?.has(product);
+    const ready=(window.lacrGames?.hasChina?.(product)??state.available?.has(product))&&!state.update?.has(product);
     if(problem==='noInstall'&&attempt&&!ready)attempt.unrecognized=true;
     const found=attempt?.unrecognized&&ready;
     const locating=problem==='noInstall'&&!found&&!busy&&(!method||method==='activity');
@@ -420,7 +431,7 @@
     return dim(changed?(d.online?'确认更新记录':'确认合并记录'):(d.conflict?'已保留原有记录':incomplete?'未合并记录':d.online&&!attempt?.readAll?'未发现新记录':'记录已是最新'),
       ledgerInfo(note+files+'<span class="file historySummary">'+result+'</span>'+source+(changed?'记录将用当前 Windows 账户加密保存。':'')+guide)+reselect,
       request==='commit'?button('commitDraw','正在保存…','primary full','disabled'):
-      changed?pair('discardDraw','取消','commitDraw',request.startsWith('pick:')?'核对中…':request?'合并中…':d.online?'确认更新':jump?'确认并查看':'确认合并',!!request):button('discardDraw','完成','primary full',off()),d.online?'reload':'import')
+      changed?pair('discardDraw','取消','commitDraw',filePick(request)?'核对中…':request?'合并中…':d.online?'确认更新':jump?'确认并查看':'确认合并',!!request):button('discardDraw','完成','primary full',off()),d.online?'reload':'import')
   }
   const libraryProblems={
     libraryConflict:'本地记录有冲突，未写入新数据，原记录已保留',
@@ -473,20 +484,26 @@
   const segmentSize=25;
   let mainStrip=null,detailMark=null;
   const owner=()=>state.record+':'+current()?.uid+':'+state.pool;
-  const firstPosition=()=>({index:0,fraction:0,end:false,rows:1});
+  const firstPosition=()=>({index:0,fraction:0,end:false,perTile:1});
   const detailButton=total=>total?button('fullList',icon('list',16)+'逐抽','textBtn allHits',
     (state.record==='bh3'?'title="查看全部补给记录" ':'title="包含所有稀有度" ')+(request.startsWith('detail:')?'':off())):'';
 
   // The summary and the full list use different units. Keep a separate anchor
   // for each, scoped to the exact game, UID and pool. Never send it to disk.
   function rememberPosition(v){
-    if(!v?.el?.isConnected||!v.rows)return;
-    const left=v.el.scrollLeft*v.scale,units=left/v.step;
+    if(!v?.el?.isConnected||!v.perTile)return;
+    // A resize can adjust scrollTop before ResizeObserver recalculates
+    // the row count. Don't replace the old anchor with a clamped offset.
+    if(v.el.clientWidth!==v.width||v.el.clientHeight!==v.height)return;
+    const offset=(v.vertical?v.el.scrollTop:v.el.scrollLeft)*v.scale,units=offset/v.step;
     const near=Math.round(units);
-    const position=Math.abs(left-near*v.step)<=v.scale?near:units;
+    const position=Math.abs(offset-near*v.step)<=v.scale?near:units;
     const col=Math.max(0,Math.floor(position));
-    v.mark={index:Math.min(v.count-1,col*v.rows),fraction:Math.max(0,position-col),
-      end:left>0&&left>=v.travel-v.scale,rows:v.rows};
+    // Keep the same hit when resizing the grid, even if that card now
+    // belongs to the middle of a row. A new row gets its own first hit.
+    const index=v.kind==='list'&&Math.floor(v.mark.index/v.perTile)===col?v.mark.index:col*v.perTile;
+    v.mark={index:Math.min(v.count-1,index),fraction:Math.max(0,position-col),
+      end:offset>0&&offset>=v.travel-v.scale,perTile:v.perTile};
   }
   function disconnect(v){
     v?.observer?.disconnect();
@@ -509,48 +526,69 @@
   function stripMarkup(v,cls,label){
     const index=Math.min(v.mark.index,v.count-1);
     const first=v.hits?v.hits[index]:v.cache.get(Math.floor(index/segmentSize))?.[index%segmentSize];
-    return '<div class="'+cls+' ledgerStrip '+v.kind+'" tabindex="0" role="list" aria-label="'+label+
-      '" aria-description="左右滑动或使用鼠标滚轮查看。按 Home 回到开头，按 End 到末尾。" aria-keyshortcuts="Home End ArrowLeft ArrowRight PageUp PageDown">'+
+    const hint=v.vertical?'上下滑动或使用鼠标滚轮查看。按 Home 回到顶部，按 End 跳至底部。':
+      '左右滑动或使用鼠标滚轮查看。按 Home 回到开头，按 End 到末尾。';
+    const keys=v.vertical?'ArrowUp ArrowDown':'ArrowLeft ArrowRight';
+    return '<div class="'+cls+' ledgerStrip '+v.kind+(v.vertical?' vertical':'')+'" tabindex="0" role="list" aria-label="'+label+
+      '" aria-description="'+hint+'" aria-keyshortcuts="Home End '+keys+' PageUp PageDown">'+
       '<div class="ledgerTrack">'+(first?v.renderItem(first):'')+'</div></div>';
   }
   function strip(hits,kind,renderItem){
     const mark=keepHit(mainStrip,hits);
     const focused=mainStrip?.el&&document.activeElement===mainStrip.el;
     disconnect(mainStrip);
-    mainStrip={owner:owner(),kind,hits,renderItem,count:hits.length,mark,focused};
-    return stripMarkup(mainStrip,kind==='chart'?'plot':'tableRows',kind==='chart'?'抽卡图表':kind==='supply'?'补给明细':'抽卡列表');
+    mainStrip={owner:owner(),kind,hits,renderItem,count:hits.length,mark,focused,vertical:kind==='chart'||kind==='list'};
+    return stripMarkup(mainStrip,kind==='chart'?'plot':'tableRows',kind==='chart'?'抽卡图表':kind==='supply'?'补给明细':'抽卡记录卡片');
   }
+  const chartRow=()=>matchMedia('(max-height:745px)').matches?50:60;
+  const detailRow=()=>matchMedia('(max-height:745px)').matches?56:62;
+  const cardLabel=()=>matchMedia('(max-height:745px), (max-width:1150px)').matches?24:26;
   function layoutStrip(v,mark,measured=false){
     const el=v.el;
     if(!el?.isConnected||!el.clientWidth||!el.clientHeight)return;
-    const chart=v.kind==='chart',drawer=v.kind==='detail';
-    const width=el.clientWidth,height=el.clientHeight;
-    // Keep row count monotonic so adding a scrollbar cannot make an
-    // extra row fit and trigger a second, contradictory resize.
-    const tight=drawer?Math.min(10,Math.floor(height/55)):Math.min(5,Math.floor(height/46));
-    const rows=chart?1:Math.max(1,tight,Math.floor(height/(drawer?62:56)));
-    const columns=Math.ceil(v.count/rows);
-    const capacity=chart?Math.max(1,Math.floor(width/82)):Math.max(1,Math.floor((width-18)/302));
-    const step=chart?Math.min(98,Math.floor((width-20)/Math.min(columns,capacity))):
-      Math.floor((width-(columns>capacity?24:0))/Math.min(columns,capacity));
-    const inset=chart?Math.max(10,Math.floor((width-step*columns)/2)):0;
-    const edge=chart?inset*2:Math.max(0,width-step*capacity);
-    const full=Math.max(width,step*columns+edge);
+    const width=el.clientWidth,height=el.clientHeight,extent=v.vertical?height:width;
+    // Each tile is one row except in the horizontal supply breakdown.
+    let perTile=1,tiles=v.count,step,rowHeight,edge=0;
+    if(v.kind==='list'){
+      perTile=5;
+      tiles=Math.ceil(v.count/perTile);
+      // Keep five columns across resizes, including a partial last row.
+      v.trackWidth=v.track.clientWidth;
+      const face=Math.floor(v.trackWidth/perTile)-8;
+      const label=v.label=cardLabel();
+      v.track.style.setProperty('--card-face',face+'px');
+      v.track.style.setProperty('--label-h',label+'px');
+      step=rowHeight=face+label+8;
+    }else if(v.kind==='detail'){
+      step=rowHeight=detailRow();
+    }else if(v.vertical){
+      step=rowHeight=chartRow();
+    }else{
+      const tight=Math.min(5,Math.floor(height/46));
+      perTile=Math.max(1,tight,Math.floor(height/56));
+      tiles=Math.ceil(v.count/perTile);
+      const capacity=Math.max(1,Math.floor((width-18)/302));
+      step=Math.floor((width-(tiles>capacity?24:0))/Math.min(tiles,capacity));
+      edge=Math.max(0,width-step*capacity);
+      rowHeight=Math.min(65,Math.floor(height/perTile));
+    }
+    const full=Math.max(extent,step*tiles+edge);
     // Chromium caps layout dimensions. Only compress the native scrollbar
     // range for unusually large books; individual records stay full size.
-    const rail=Math.min(15000000,full),travel=full-width;
-    Object.assign(v,{rows,columns,step,inset,travel,scale:travel?travel/(rail-width):1});
-    v.track.style.width=rail+'px';
+    const rail=Math.min(15000000,full),travel=full-extent;
+    Object.assign(v,{perTile,tiles,step,travel,scale:travel?travel/(rail-extent):1});
+    v.track.style.width=v.vertical?'100%':rail+'px';
+    if(v.vertical)v.track.style.height=rail+'px';
     // A non-overlay Windows scrollbar can cost a whole row. Measure once
     // with it in place before anchoring, so a redraw never loses that row.
-    if(!measured&&el.clientHeight!==height)return layoutStrip(v,mark,true);
-    v.width=width;v.height=height;
-    v.track.style.setProperty('--pull-row',Math.min(drawer?72:65,Math.floor(height/rows))+'px');
+    if(!measured&&(v.vertical?el.clientWidth!==width:el.clientHeight!==height))return layoutStrip(v,mark,true);
+    v.width=el.clientWidth;v.height=el.clientHeight;
+    v.track.style.setProperty('--pull-row',rowHeight+'px');
     v.track.replaceChildren();
     el.classList.toggle('canDrag',travel>0);
     const index=Math.min(Math.max(mark.index,0),v.count-1);
-    const left=(Math.floor(index/rows)+(mark.rows===rows?mark.fraction:0))*step;
-    el.scrollLeft=(mark.end?travel:Math.min(left,travel))/v.scale;
+    const offset=(Math.floor(index/perTile)+(mark.perTile===perTile?mark.fraction:0))*step;
+    el[v.vertical?'scrollTop':'scrollLeft']=(mark.end?travel:Math.min(offset,travel))/v.scale;
     paintStrip(v);
   }
   const stripEntry=(v,i)=>v.hits?v.hits[i]:v.cache.get(Math.floor(i/segmentSize))?.[i%segmentSize];
@@ -639,11 +677,12 @@
   }
   function paintStrip(v,changed=-1){
     const el=v.el;
-    if(!el?.isConnected||!v.rows)return;
-    const left=el.scrollLeft*v.scale;
-    const first=Math.max(0,Math.floor((left-v.inset+.01)/v.step));
-    const last=Math.min(v.columns-1,Math.floor((left+el.clientWidth-v.inset-.01)/v.step));
-    const start=Math.max(0,first-1),end=Math.min(v.columns-1,last+1);
+    if(!el?.isConnected||!v.perTile)return;
+    const native=v.vertical?el.scrollTop:el.scrollLeft,offset=native*v.scale;
+    const extent=v.vertical?el.clientHeight:el.clientWidth;
+    const first=Math.max(0,Math.floor((offset+.01)/v.step));
+    const last=Math.min(v.tiles-1,Math.floor((offset+extent-.01)/v.step));
+    const start=Math.max(0,first-1),end=Math.min(v.tiles-1,last+1);
     rememberPosition(v);
     for(const child of [...v.track.children]){
       const c=Number(child.dataset.col);
@@ -651,13 +690,15 @@
     }
     let node=v.track.firstElementChild;
     for(let col=start;col<=end;col++){
-      const begin=col*v.rows,stop=Math.min(begin+v.rows,v.count);
+      const begin=col*v.perTile,stop=Math.min(begin+v.perTile,v.count);
       const exists=node&&Number(node.dataset.col)===col;
       const tile=exists?node:document.createElement('div');
       if(!exists){
         tile.className='ledgerCol';
         tile.dataset.col=col;
-        tile.style.width=v.step+'px';
+        tile.style.width=v.vertical?'100%':v.step+'px';
+        if(v.vertical)tile.style.height='var(--pull-row)';
+        if(v.kind==='list')tile.style.setProperty('--cards-per-row',v.perTile);
         v.track.insertBefore(tile,node);
       }else node=node.nextElementSibling;
       if(!exists||changed>=0&&stop>changed*segmentSize&&begin<(changed+1)*segmentSize){
@@ -671,17 +712,17 @@
         for(const item of tile.children){
           item.dataset.index=i++;
           if(item.classList.contains('pullPending'))continue;
-          watchArt(v,item,stripEntry(v,i-1));
+          if(!item.classList.contains('pityCard'))watchArt(v,item,stripEntry(v,i-1));
           item.setAttribute('role','listitem');
           item.setAttribute('aria-setsize',v.count);
           item.setAttribute('aria-posinset',i);
         }
         queueArtwork();
       }
-      if(!exists||v.scale!==1)tile.style.left=(v.inset+col*v.step-left+el.scrollLeft)+'px';
+      if(!exists||v.scale!==1)tile.style[v.vertical?'top':'left']=(col*v.step-offset+native)+'px';
     }
     if(v.kind==='detail'){
-      v.start=first*v.rows;v.stop=Math.min((last+1)*v.rows,v.count);
+      v.start=first*v.perTile;v.stop=Math.min((last+1)*v.perTile,v.count);
       loadVisible(v);
     }
   }
@@ -691,16 +732,21 @@
     disconnect(v);
     v.el=el;
     v.track=el.querySelector('.ledgerTrack');
+    const axis=v.vertical?'scrollTop':'scrollLeft',pointer=v.vertical?'clientY':'clientX';
     layoutStrip(v,v.mark);
     v.observer=new ResizeObserver(observerChanged);
     function observerChanged(_,observer){
       if(v.el!==el||!el.isConnected){observer.disconnect();return}
-      if(v.width===el.clientWidth&&v.height===el.clientHeight)return;
+      if(v.width===el.clientWidth&&v.height===el.clientHeight&&
+        (v.kind!=='list'||(v.trackWidth===v.track.clientWidth&&v.label===cardLabel()))&&
+        (v.kind!=='chart'||v.step===chartRow())&&(v.kind!=='detail'||v.step===detailRow()))return;
       layoutStrip(v,v.mark);
     }
     v.observer.observe(el);
+    if(v.kind==='list')v.observer.observe(v.track);
     el.addEventListener('scroll',()=>{if(v.el===el)paintStrip(v)},{passive:true});
-    el.addEventListener('wheel',e=>{
+    // The horizontal supply breakdown also accepts a vertical mouse wheel.
+    if(!v.vertical)el.addEventListener('wheel',e=>{
       if(e.ctrlKey||!v.travel||Math.abs(e.deltaX)>=Math.abs(e.deltaY))return;
       e.preventDefault();
       const factor=e.deltaMode===1?38:e.deltaMode===2?el.clientWidth:1;
@@ -709,26 +755,28 @@
     let drag;
     el.addEventListener('pointerdown',e=>{
       if(e.pointerType==='touch'||e.button!==0||!v.travel)return;
-      const rect=el.getBoundingClientRect(),scale=rect.width/el.offsetWidth;
-      if(e.clientY>=rect.top+el.clientHeight*scale)return;
-      drag={x:e.clientX,left:el.scrollLeft,id:e.pointerId,scale};
+      const rect=el.getBoundingClientRect(),sx=rect.width/el.offsetWidth,sy=rect.height/el.offsetHeight;
+      const left=rect.left+el.clientLeft*sx;
+      if(e.clientX<left||e.clientX>=left+el.clientWidth*sx||e.clientY>=rect.top+el.clientHeight*sy)return;
+      drag={start:e[pointer],offset:el[axis],id:e.pointerId,scale:v.vertical?sy:sx};
       el.setPointerCapture(e.pointerId);
       el.classList.add('dragging');
     });
     el.addEventListener('pointermove',e=>{
-      if(drag?.id===e.pointerId)el.scrollLeft=drag.left+(drag.x-e.clientX)/drag.scale/v.scale;
+      if(drag?.id===e.pointerId)el[axis]=drag.offset+(drag.start-e[pointer])/drag.scale/v.scale;
     });
     el.addEventListener('lostpointercapture',e=>{
       if(drag?.id===e.pointerId){drag=null;el.classList.remove('dragging')}
     });
     el.addEventListener('keydown',e=>{
       if(e.altKey||e.ctrlKey||e.metaKey)return;
-      const step=v.step,screen=Math.max(1,Math.floor(el.clientWidth/step))*step;
+      if(v.vertical&&(e.key==='ArrowLeft'||e.key==='ArrowRight'))return;
+      const step=v.step,screen=Math.max(1,Math.floor((v.vertical?el.clientHeight:el.clientWidth)/step))*step;
       const amount={ArrowRight:step,ArrowLeft:-step,ArrowDown:step,ArrowUp:-step,
         PageDown:screen,PageUp:-screen,Home:-v.travel,End:v.travel}[e.key];
       if(!Number.isFinite(amount))return;
       e.preventDefault();
-      el.scrollLeft=e.key==='Home'?0:e.key==='End'?el.scrollWidth:el.scrollLeft+amount/v.scale;
+      el[axis]=e.key==='Home'?0:e.key==='End'?v.travel/v.scale:el[axis]+amount/v.scale;
     });
     if(v.focused&&!panel||v.kind==='detail'&&v.focused){
       el.focus({preventScroll:true});v.focused=false;
@@ -761,7 +809,7 @@
     if(!count)return;
     const mark=detailMark?.owner===id?{...detailMark.mark}:firstPosition();
     if(mark.index&&detailMark?.count!==count)mark.index=Math.max(0,mark.index+count-detailMark.count);
-    detail={owner:id,book:book.index,pool:state.pool,kind:'detail',renderItem:detailItem,
+    detail={owner:id,book:book.index,pool:state.pool,kind:'detail',vertical:true,renderItem:detailItem,
       count,cache:new Map(),failed:new Set(),mark,focused:true,start:mark.index,stop:mark.index+1};
     show('allPulls');
     loadVisible(detail);
@@ -822,7 +870,7 @@
       case 'historyProblem':return problemPanel();
       case 'export':return exportPanel();
       case 'allPulls':return details();
-      case 'choosePool':return title('选择卡池')+group('',names[state.record].map((label,i)=>state.record==='hyg'&&i<2&&!pool(i).total?'':tag('pool:'+i,'<span class="rText">'+label+'</span><small>'+comma(pool(i).total)+' 抽</small>'+icon('check',18),i===state.pool,'row uidRow')).join(''));
+
       default:return null;
     }
   }
@@ -861,6 +909,21 @@
         break;
       }
       case 'import':if(secure&&!v&&!request&&!panel)openImport();break;
+      case 'miniImport':case 'miniBack':{
+        const menu=currentImport();
+        if(secure&&!v&&!request&&menu?.key==='hk4e'&&menu.mini===(a==='miniBack')){
+          menu.mini=!menu.mini;
+          show('import');
+          layer.querySelector(menu.mini?'[data-do=pickMini]':'[data-do=miniImport]')?.focus();
+        }
+        break;
+      }
+      case 'pickMini':
+        if(secure&&!v&&!request&&currentImport()?.mini){
+          importOrigin={game:g,panel};
+          ask('pickMini:hk4e');
+        }
+        break;
       case 'checkImport':if(secure&&!v)retryImportCheck();break;
       case 'changeImport':
         if(secure&&!v&&!request&&panel==='historyProblem'&&attempt?.game===g&&attempt.method)returnToImport();
@@ -903,12 +966,12 @@
       case 'repickDraw':
         if(secure&&!request&&panel==='importPreview'&&canReselect(preview)){
           importOrigin={game:g,panel};
-          ask('pick:'+g);
+          ask(preview.fromMini?'pickMini:hk4e':'pick:'+g);
         }
         break;
       case 'importLocal':case 'syncAll':case 'pickDraw':{
         const emptyPick=a==='pickDraw'&&!panel&&!b&&loaded&&!error&&!Object.hasOwn(historyNames,g);
-        if(secure&&!request&&(panel==='import'||emptyPick)&&(a==='pickDraw'||Object.hasOwn(sources,g))){
+        if(secure&&!request&&!currentImport()?.mini&&(panel==='import'||emptyPick)&&(a==='pickDraw'||Object.hasOwn(sources,g))){
           importOrigin={game:g,panel};
           ask(a==='pickDraw'?'pick:'+g:'sync:'+(a==='syncAll'?'all':g));
         }
@@ -975,7 +1038,7 @@
       else if(visible)refresh();
       return;
     }
-    if(prev.startsWith('sync:')||prev.startsWith('pick:')){
+    if(prev.startsWith('sync:')||filePick(prev)){
       const origin=importOrigin;
       importOrigin=null;
       const reselect=origin?.panel==='importPreview';
@@ -987,7 +1050,10 @@
       }
       if(reselect&&d.result!=='cancelled'){
         preview=null;
-        if(d.result!=='preview')hide();
+        if(d.result!=='preview'){
+          hide();
+          if(prev==='pickMini:hk4e')openImport(false,true);
+        }
       }
     }
     if(online){
@@ -1001,8 +1067,12 @@
         return;
       }
       restoreToolbar();
+      if(d.result==='napStatistics'&&attempt.viaLink&&state.record==='nap'){
+        returnToImport(true);
+        return;
+      }
       if(d.result==='wishPromptClosed'&&wishRequest(prev)){
-        returnToImport();
+        returnToImport(attempt.statsPage);
         return;
       }
       if(Object.hasOwn(libraryProblems,d.result)){
@@ -1071,7 +1141,7 @@
     queued=null;
     if(d.result==='locked')error=true;
     if(d.result==='preview'){
-      if(visible&&(prev.startsWith('pick:')||prev.startsWith('sync:')))presentPreview(d);
+      if(visible&&(filePick(prev)||prev.startsWith('sync:')))presentPreview(prev==='pickMini:hk4e'?{...d,fromMini:true}:d);
       else ask('discard',false);
       return;
     }
@@ -1084,7 +1154,8 @@
       exportRegion:'部分记录缺少区服，未写入文件。原记录已保留。',
       exportLimit:'超过 48 MiB，未写入文件。请按账号分别导出',
       exported:'已导出记录',saveError:'导出失败，请选择可写入的本机目录',verified:'已验证示例记录导出'}[d.result];
-    if(message)notify(message)
+    if(prev==='pickMini:hk4e'&&['unsupported','empty'].includes(d.result))notify('文件缺少逐抽明细或包含其他游戏记录，请重新导出《原神》国服的 UIGF 文件。');
+    else if(message)notify(message)
   }
   host.addEventListener('message',e=>receive(e.data));
   window.lacrLedger={initialGame,runningChanged,choosingFolder,folderFinished,pools:key=>names[key],uid,pool,summary,action,panelFor,closePanel,hero,empty:emptyState,detailButton,strip,mounted,label,scope,

@@ -84,7 +84,7 @@
     '.uid','.pool','.segments','.segments button','.stats','.note','.logGroup','.column .bar','.portrait','.track','.track i',
     '.empty','.empty>span','.roleList','.checkSummary','.signOne','.timeline','.dates .today','.eventName img','.runBar',
     '.guide .start','.guide .open','.guide .tile figure','.guide nav','.guide nav a','.guide .table','.guide article code',
-    '.qrcode','.mergeList','.overview','.costBlock','.poolSummary','.costItem','.costIcon','.poolTitle','.upMark','.pullLine em'
+    '.qrcode','.mergeList','.ledgerStats','.overview','.costBlock','.poolSummary','.costItem','.costIcon','.upMark','.pullLine em'
   ].join(',');
   const shadows='#toast,.railSelection,.pick .game-img,.pick .all,.official,.glass,.glassBtn,.modes,.startGroup,.whiteBtn,.drawer,.popover,.modal,.chooser,.first,.pool,.segments button,.costIcon,.upMark,.guide .preview,.guide .tile figure';
   const rules=new WeakMap(),paths=new Map();

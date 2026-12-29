@@ -116,7 +116,11 @@ internal sealed partial class PublicContent
             }
             else begin=HonkaiDate(start,row.Posted);
             if(begin is not DateTime from||HonkaiDate(window.Groups["end"].Value,from,true) is not DateTime to||!Visible(from,to,today))continue;
-            string category=row.Title.Contains("补给")?"补给":row.Title.Contains("作战凭证")?"作战凭证":"限时活动";
+            // Channel 697 includes titles such as 跃升武装. An ordinary login
+            // campaign may award 补给卡 without opening any supply at all.
+            bool supply=channels.Contains("697") ||
+                Regex.IsMatch(row.Title,@"补给(?!卡|券|箱|道具|物资)",RegexOptions.None,Rx);
+            string category=supply?"补给":row.Title.Contains("作战凭证")?"作战凭证":"限时活动";
             var image=HonkaiCover(row.Entry,row.Id);
             if(image!=null)allowed[image]=1;
             var summary=Plain(row.Entry.Str("sIntro"));

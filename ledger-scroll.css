@@ -34,11 +34,23 @@
 #surface:has(#layer .pullRows){--drawer-width:clamp(682px,59vw,860px)}
 .drawer:has(.pullRows){width:clamp(682px,59vw,860px);max-width:calc(100% - 24px)}
 .drawer:has(.pullRows)>.drawerScroll{overflow:hidden;scrollbar-gutter:auto;margin-inline:0!important}
+.drawer .pullRows.vertical{
+  overflow:hidden auto;overscroll-behavior:contain;touch-action:pan-y;
+  scrollbar-gutter:stable;scrollbar-width:thin
+}
+.drawer .pullRows.vertical .ledgerCol{inset-block:auto;left:0}
+.drawer .pullRows.vertical .ledgerCol:not([data-col="0"]){border-left:0}
+.drawer .pullRows.vertical .ledgerCol:not([data-col="0"]) .pullLine{border-top:1px solid var(--line)}
 .drawer .pullRows .pullLine,.drawer .pullRows .pullPending{flex:none;min-height:0;height:var(--pull-row);padding:5px 0;gap:10px}
+.drawer .pullRows .pullLine>span:not(.portrait){
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px
+}
+.drawer .pullRows .pullLine small{margin-top:0;white-space:nowrap}
+.drawer .pullRows .pullLine strong{min-width:65px;text-align:right}
 .drawer .pullRows .pullPending{background:linear-gradient(#edf0f6,#edf0f6) left center/38px 38px no-repeat,
   linear-gradient(#edf0f6,#edf0f6) 50px 32%/37% 12px no-repeat,linear-gradient(#f0f3f8,#f0f3f8) 50px 68%/58% 10px no-repeat}
-.pullNote{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.pullNote .textBtn{font-size:14px;white-space:nowrap}
+.pullNote{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}
+.pullNote .textBtn{font-size:inherit;line-height:24px;white-space:nowrap}
 .pullNote .textBtn[hidden]{display:none}
 @media(max-height:745px){
  .ledgerStrip.chart .ledgerCol{padding:2px 0 5px}
@@ -47,4 +59,189 @@
  .ledgerStrip .recordRow time{font-size:12px}
  .drawer .pullRows .pullLine{font-size:14px}
  .drawer .pullRows .pullLine .portrait{width:36px;height:36px}
+}
+
+/* Shared history views. Only the supply breakdown scrolls horizontally. */
+.splitSummary.historyBoard{
+ --blockPad:var(--panel-pad);--header-control:38px;gap:var(--panel-gap);--lineTop:clamp(42px,6.4vh,62px);
+ grid-template-columns:max(288px,37.5%) minmax(0,1fr);
+ grid-template-rows:minmax(0,1fr)
+}
+.historyBoard .ledgerStats{
+ display:grid;min-height:0;min-width:0;grid-template-rows:minmax(0,1.94fr) minmax(0,.94fr) minmax(0,1.27fr);
+ background:#fff;border-radius:var(--radius)
+}
+.historyBoard .ledgerStats:has(.costBlock .sumHead){grid-template-rows:minmax(0,1.65fr) minmax(0,1fr) minmax(0,1.08fr)}
+.historyBoard .ledgerStats>section{border-radius:0;background:none}
+.historyBoard .overview .sumHead>span{margin-right:auto}
+.historyBoard .overview .real{flex:none;min-height:34px}
+.historyBoard .overview .sumHead{margin-top:var(--panel-top);height:var(--header-control);min-height:var(--header-control);gap:5px}
+.historyBoard .ledgerStats .poolSummary{position:relative}
+.historyBoard .ledgerStats .poolSummary:before{content:"";position:absolute;inset:0 var(--blockPad) auto;height:1px;background:var(--line)}
+.historyBoard .ledgerStats .costItem:only-child{grid-column:1/-1}
+.historyBoard .ledgerStats .costLabel{min-width:0}
+.historyBoard .ledgerStats .costLabel span{display:block;text-wrap:balance}
+@media(max-width:1150px){
+ .historyBoard .overview .real{font-size:13px;gap:5px}
+ .historyBoard .overview .sumHead>span{font-size:12px}
+}
+.historyBoard .logGroup{
+ --historyInset:var(--panel-pad);--historyGap:max(11px,var(--tool-gap));
+ grid-row:1/-1;overflow:hidden;container-type:inline-size;
+ padding-block:var(--panel-top) var(--historyInset)
+}
+.historyBoard .logTitle{
+ flex:none;height:auto;min-height:var(--header-control);gap:5px;padding-inline:var(--historyInset);
+ margin-bottom:var(--historyGap)
+}
+.historyBoard .poolTabs{margin:0 var(--historyInset) calc(var(--historyGap) - 2px)}
+.historyBoard .logTitle small{display:none}
+.historyBoard .logTools{gap:12px}
+.historyBoard .segments{gap:2px;padding:3px}
+.historyBoard .segments button{min-width:0;padding-inline:9px;white-space:nowrap}
+.historyBoard .segments svg{width:15px}
+.poolTabs{
+ position:relative;isolation:isolate;display:flex;align-items:stretch;flex:none;gap:2px;
+ margin:0 var(--blockPad) 8px;padding:4px;min-width:0;overflow:auto hidden;
+ overscroll-behavior-x:contain;scroll-padding-inline:4px;scrollbar-width:none;
+ border-radius:14px;background:#eff1f7
+}
+.poolTabs .poolTab{
+ flex:1 0 auto;position:relative;min-width:54px;min-height:32px;padding:0 12px;gap:0;
+ font-size:14px;font-weight:420;white-space:nowrap;color:#606b81;border-radius:10px
+}
+.poolTabs .poolTab:hover:not(.on){background:#ffffff75}
+.poolTabs .poolTab.on{color:var(--press);font-weight:520}
+.poolTabs .poolTab:active:not(:disabled){transform:none}
+.poolTab .poolInk{display:none}
+.poolTab.on .poolInk{
+ display:block;position:absolute;inset:0;z-index:-1;pointer-events:none;
+ border-radius:inherit;background:white;box-shadow:0 2px 6px #1423420f
+}
+.poolTabs.dragging,.poolTabs.dragging .poolTab{cursor:grabbing}
+@media(forced-colors:active){
+ .poolTabs .poolTab.on{outline:2px solid Highlight;outline-offset:-2px}
+}
+.historyBoard .costPair{grid-template:1fr/repeat(2,minmax(0,1fr));padding:0 var(--blockPad) var(--blockPad)}
+.historyBoard .costItem{min-width:0;gap:10px;padding-inline:14px}
+.historyBoard .costItem strong{white-space:nowrap}
+.costItem .spendAmount:has(.spendCurrency){display:inline-flex;align-items:center;gap:5px;line-height:1.2}
+.spendCurrency{flex:none;width:1.2em;height:1.2em;object-fit:contain}
+.spendCurrency[src$="currency-hk4e.png"]{transform:scale(1.21)}
+.spendCurrency[src*="currency-bh3-"]{border-radius:5px}
+@media(max-width:1100px){.costItem .spendAmount:has(.spendCurrency){gap:3px}}
+.historyBoard .readings{grid-template:1fr/repeat(4,minmax(0,1fr));padding:0 10px 12px}
+.historyBoard .reading{flex-direction:column-reverse;justify-content:center;position:relative;gap:3px;text-align:center;border:0}
+.historyBoard .reading+.reading:before{content:"";position:absolute;left:0;top:23%;height:54%;width:1px;background:var(--line)}
+.historyBoard .reading strong{font-size:clamp(20px,min(2vw,3.5vh),33px)}
+.historyBoard .reading strong small{font-size:.55em}
+.historyBoard .reading span{padding:0 3px;line-height:1.3}
+.radianceTotal{color:#8248ae;background:linear-gradient(110deg,#f2eaff,#fceefa);font-weight:480;white-space:nowrap}
+.radianceTotal{margin-left:12px;padding:4px 10px;font-size:13px;border-radius:9px}
+.radianceTotal:hover{background:#efe0ff}
+.historyBoard .recordFace.radiance .portrait{background:linear-gradient(135deg,#d2eaff 0%,#e5e3fc 44%,#f8dff1 76%,#ffe5ed 100%)}
+.historyBoard .logGroup .vertical{
+ display:block;flex:1 1 0;min-height:0;overflow:hidden auto;touch-action:pan-y;
+ overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable both-edges;padding:0;scrollbar-width:thin
+}
+/* Center the visible cards within the panel, including when Windows reserves
+   space for the scrollbar. Each card has 4px of its gap on either side. */
+.historyBoard .vertical .ledgerTrack{
+ max-width:calc(100cqw - 2 * var(--historyInset) + 8px);margin-inline:auto
+}
+.historyBoard .vertical .ledgerCol{inset-block:auto;padding:0;left:0}
+.historyBoard .vertical .ledgerCol:not([data-col="0"]){border-left:0}
+.historyBoard .vertical .column{
+ --fill:linear-gradient(95deg,#5b78ee,#93b7ff);--amount:#3d5bba;
+ width:100%;max-width:none;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:1fr 1fr;
+ gap:2px 14px;align-items:center;height:var(--pull-row,60px);padding:6px 4px
+}
+.historyBoard .vertical .column.longPull{--fill:linear-gradient(95deg,#ed8268,#ffb580);--amount:#b34f32}
+.historyBoard .column:hover{background:#f7f9fe}
+.historyBoard .column .recordFace{grid-area:1/1/3/2}
+.historyBoard .column .portrait{width:40px;height:40px}
+.historyBoard .hitCaption{display:flex;align-items:center;gap:6px;min-width:0;align-self:end}
+.historyBoard .column .hitName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35;font-size:16px;font-weight:480}
+.historyBoard .column .columnTop{width:calc(100% - 68px);margin:0;height:10px;background:#edf1fa;border-radius:8px}
+.historyBoard .plot .column .columnTop .bar{position:static;width:max(3px,var(--barW));height:100%;transform:none;background:var(--fill);border-radius:inherit;filter:none}
+.historyBoard .column .columnTop b{left:100%;width:68px;bottom:50%;transform:translateY(50%);text-align:right;font-size:21px;color:var(--amount);font-weight:540;white-space:nowrap}
+.historyBoard .column .columnTop b small{font-size:15px;font-weight:450}
+.historyBoard .list.vertical{--card-face:calc(20cqw - 8px);--label-h:26px}
+.historyBoard .list.vertical:not(.ledgerStrip) .ledgerTrack{container-type:inline-size}
+.historyBoard .list.vertical .ledgerCol,.historyBoard .list.vertical:not(.ledgerStrip) .ledgerTrack{
+ display:grid;grid-template-columns:repeat(var(--cards-per-row,5),minmax(0,1fr));gap:0;align-items:start;align-content:start
+}
+.historyBoard .list.vertical .recordRow{
+ position:relative;width:100%;height:var(--pull-row,calc(var(--card-face) + var(--label-h) + 8px));min-width:0;
+ display:flex;align-items:center;flex-direction:column;gap:0;border:0;padding-top:3px
+}
+.historyBoard .list .recordFace .portrait{width:var(--card-face);height:var(--card-face);border-radius:9px 9px 0 0}
+.historyBoard .list .recordFace .upMark{top:-2px;right:-3px}
+.historyBoard .list .recordRow:hover strong{background:#eaf0ff;color:var(--press)}
+.historyBoard .list .recordFace .missingArtName{position:absolute;inset:2px;display:flex;justify-content:center;align-items:center;font-size:11px;text-align:center;line-height:1.25;color:#765120;overflow:hidden;overflow-wrap:anywhere}
+.historyBoard .list .recordFace:has(.missingArtName) .starpic svg{visibility:hidden}
+.historyBoard .list .recordFace:has(.upMark) .missingArtName{top:10px}
+.historyBoard .list .recordFace:has(img) .missingArtName{display:none}
+.historyBoard .list .recordRow .hitName{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+.historyBoard .list .recordRow strong{
+ display:block;width:var(--card-face);min-width:0;text-align:center;line-height:var(--label-h);border-radius:0 0 9px 9px;
+ font-size:17px;font-weight:530;color:#3956a9;white-space:nowrap;background:#f3f6fd
+}
+.historyBoard .list .recordRow strong small{font-size:14px;font-weight:450}
+.historyBoard .list .pityCard span:first-child{display:grid;place-items:center;background:#f0f4ff;color:#4862a4;font-size:14px;border-radius:9px 9px 0 0;width:var(--card-face);height:var(--card-face)}
+@media(max-height:745px),(max-width:1150px){
+ .historyBoard .list.vertical{--label-h:24px}
+ .historyBoard .list .recordRow strong{font-size:15px}
+ .historyBoard .list .recordRow strong small{font-size:13px}
+ .historyBoard .column .columnTop b{font-size:19px}
+}
+@container (max-width:405px){
+ .historyBoard .logTitle :is(.segments,.allHits) svg{display:none}
+ .historyBoard .logTitle .poolTitle{font-size:16px;gap:2px}
+ .historyBoard .logTools{gap:9px}
+ .historyBoard .segments button{padding-inline:7px;font-size:13px}
+ .historyBoard .poolTabs{padding:3px}
+ .historyBoard .poolTabs .poolTab{font-size:13px;padding-inline:10px;min-width:48px}
+}
+@container (max-width:435px){
+ .historyBoard .poolTabs:is([data-game=hkrpg],[data-game=nap]) .poolTab{
+   min-width:0;padding-inline:4px
+ }
+}
+@container (max-width:335px){
+ .historyBoard .logTitle .poolTitle{font-size:15px}
+ .historyBoard .segments button{padding-inline:5px}
+}
+@media(max-width:1230px){
+ .historyBoard .costItem{gap:7px;padding-inline:10px}
+ .historyBoard .costIcon{display:none}
+ .historyBoard .costItem strong{font-size:20px}
+ .historyBoard .scalar span,.historyBoard .reading span,.historyBoard .costItem span{font-size:13px}
+ .historyBoard .readings{padding-inline:4px}
+}
+@media(max-width:1040px){
+ .historyBoard .costItem strong{font-size:17px}
+ .historyBoard .costPair{gap:var(--inline-gap)}
+ .historyBoard .costItem{padding-inline:8px;gap:4px}
+ .historyBoard .scalar strong,.historyBoard .reading strong{font-size:21px}
+ .historyBoard .scalar span,.historyBoard .reading span,.historyBoard .costItem span{font-size:12px}
+ .historyBoard .radianceTotal{margin-left:6px;padding-inline:6px;font-size:12px}
+}
+@media(max-height:745px){
+ .splitSummary.historyBoard{--lineTop:40px;--header-control:34px}
+ .historyBoard .column .portrait{width:34px;height:34px}
+ .historyBoard .vertical .column{padding-block:3px;height:50px;gap:0 11px}
+ .historyBoard .column .columnTop{height:8px}
+ .historyBoard .poolTabs .poolTab{min-height:29px}
+ .historyBoard .costPair,.historyBoard .readings{padding-bottom:8px}
+}
+@media(max-height:640px){
+ .splitSummary.historyBoard{--lineTop:36px}
+ .historyBoard .sumHead h2{font-size:16px}
+ .historyBoard .scalar strong,.historyBoard .reading strong{font-size:20px}
+ .historyBoard .costItem strong{font-size:17px}
+ .historyBoard .costIcon{display:none}
+ .historyBoard .numberGrid{padding-bottom:5px}
+ .historyBoard .numberGrid:after{top:calc(50% - 2px)}
+ .historyBoard .scalar span,.historyBoard .reading span{font-size:12px}
 }
