@@ -2,11 +2,13 @@
 
 Windows x64 国服游戏启动器。管理本地游戏、查看版本活动、抽卡记录、兑换码和截图。
 
-**Beta 0.5.0.52** · [GitLab 下载](https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.52) · [GitHub 下载](https://github.com/Lorandal/HoYoLacr/releases/tag/Beta.0.5.0.52)
+**Beta 0.5.0.53** · [GitHub 下载](https://github.com/Lorandal/HoYoLacr/releases/tag/Beta.0.5.0.53)
+
+已安装旧版可在「设置 → 启动器更新」选择 GitHub 检查更新。
 
 ## 安装与使用
 
-通常下载 `HoYoLacr-0.5.0.52-x64-Setup.exe` 即可。网络受限时可选 `HoYoLacr-0.5.0.52-x64-Fonts-Setup.exe`，内含应用使用的两份原版 MiSans 字体，安装后无需联网获取字库。两者均安装到当前 Windows 账户，安装时会检查 .NET Desktop Runtime 10 与 WebView2，缺少时会提示从微软获取。
+通常下载 `HoYoLacr-0.5.0.53-x64-Setup.exe` 即可。网络受限时可选 `HoYoLacr-0.5.0.53-x64-Fonts-Setup.exe`，内含应用使用的两份原版 MiSans 字体，安装后无需联网获取字库。两者均安装到当前 Windows 账户，安装时会检查 .NET Desktop Runtime 10 与 WebView2，缺少时会提示从微软获取。
 
 - 打开后选中游戏。未识别到安装位置时可直接选择已有目录。
 - 首次启动即可操作。应用从 GitLab 获取签名资源清单，GitHub 备用。精简安装包首次联网时会从[小米官网](https://hyperos.mi.com/font/download)加载完整 MiSans VF、MiSans L3，合计约 26.4 MB。如果地址失效，会自动获取同版带字库的安装包，验证签名和内容，只读取这两份字体，无需再次安装。英文与数字使用随附的 Inter。离线可先用系统中文字体。

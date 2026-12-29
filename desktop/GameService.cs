@@ -122,7 +122,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                     var refresh=key=="hkrpg" ? RailRefresh.Requested : RailRefresh.OtherGame;
                     await Task.Run(()=>RefreshRunning(refresh), token);
                     if (tracked.ContainsKey(key!) || starting.ContainsKey(key!)) return Snapshot("folderBusy", key);
-                    if (!offline && !reset) await catalog.RefreshAsync(false, token);
+                    if (!offline && !reset) await catalog.RefreshAsync(true, token);
                     result = await Task.Run(() => choices.Choose(folderTarget, reset ? null : selection, catalog[folderTarget]), token);
                     if (result is "folderLinked" or "folderReset")
                     {
@@ -535,6 +535,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         object Item(Install value) => new
         {
             status = value.Status.ToString().ToLowerInvariant(),
+            failure = value.Status == InstallStatus.Rejected ? value.Failure : null,
             version = value.Version, latest = value.Latest, preload = value.Preload, online = value.Online,
             pinned = value.Pinned, path = value.Ready ? value.Path : null
         };

@@ -16,6 +16,7 @@ internal sealed record Install(InstallStatus Status, string? Path = null, string
     internal static readonly Install Missing = new(InstallStatus.Missing);
     internal static readonly Install Rejected = new(InstallStatus.Rejected);
     internal bool Ready => Status == InstallStatus.Ready;
+    internal string Failure { get; init; } = "folderRejected";
     internal bool Pinned { get; init; }
     internal bool Matches(Install prior) => Ready && prior.Ready && Version == prior.Version &&
         string.Equals(Path, prior.Path, StringComparison.OrdinalIgnoreCase);
@@ -71,7 +72,7 @@ internal static class InstallPolicy
             string.Equals(verified.Item.Path, path, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static string? ParseIni(string content, Product game)
+    internal static string? ParseIni(string content, Product game, string? productionInfo = null)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool general = false, seen = false;
@@ -93,11 +94,16 @@ internal static class InstallPolicy
         string? version = fields.GetValueOrDefault("game_version");
         if (!Product.IsVersion(version) || fields.GetValueOrDefault("channel") != "1"
             || fields.GetValueOrDefault("sub_channel") != "1" || fields.GetValueOrDefault("cps") is not ("mihoyo" or "hyp_mihoyo")
-            || !fields.TryGetValue("uapc", out string? uapc)
             || (fields.TryGetValue("game_biz", out var biz) && biz != game.Biz)
             || (fields.TryGetValue("game_id", out var id) && id != game.Id)) return null;
+        // Older launcher configurations can omit the attribution object.
+        // Require the exact CN retail build marker in addition to all channel fields.
+        if (!fields.TryGetValue("uapc", out string? uapc) || uapc.Length == 0)
+            return game.Key == "nap" && productionInfo == "CNPRODWin" + version ? version : null;
         try
         {
+            if (game.Key == "nap" && uapc.StartsWith('"'))
+                uapc = JsonSerializer.Deserialize<string>(uapc) ?? "";
             using var json = JsonDocument.Parse(uapc, new JsonDocumentOptions { MaxDepth = 12 });
             if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
             int matches = 0;
@@ -111,10 +117,20 @@ internal static class InstallPolicy
         catch (JsonException) { return null; }
     }
 
+    internal static string? RegisteredNapVersion(Product game, string root, string biz, string registered, string info)
+    {
+        const string prefix = "CNPRODWin";
+        if (game.Key != "nap" || biz != game.Biz || !info.StartsWith(prefix, StringComparison.Ordinal) ||
+            !string.Equals(root, GameFolder(registered, game), StringComparison.OrdinalIgnoreCase)) return null;
+        string version = info[prefix.Length..];
+        return Product.IsVersion(version) ? version : null;
+    }
+
     internal static bool ProductMatches(string text, Product game)
     {
         var lines = text.Trim().Replace("\r", "").Split('\n');
-        return lines.Length == 2 && lines[0] == "miHoYo" && lines[1] == game.Title;
+        return lines.Length == 2 && lines[0] == "miHoYo" && (lines[1] == game.Title ||
+            game.Key == "nap" && lines[1] is "ZenlessZoneZero" or "Zenless Zone Zero");
     }
 
     internal static bool ExpectedDigest(Product game, PublicBuild release, string? digest)
@@ -186,7 +202,8 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
             }
             using var selected = VerifyFolder(game, release, folder);
             if (selected.Item.Status == InstallStatus.Update) return "update";
-            if (!selected.Item.Ready || !selected.PathStillMatches) return "folderRejected";
+            if (!selected.Item.Ready) return selected.Item.Failure;
+            if (!selected.PathStillMatches) return "folderPath";
             string location = Path.GetDirectoryName(selected.Item.Path!)!;
             string directory = Path.GetDirectoryName(destination)!;
             Directory.CreateDirectory(directory);
@@ -228,29 +245,63 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
     internal static VerifiedFile VerifyFolder(Product game, PublicBuild release, string path, bool pinned = false)
     {
         FileStream? file = null;
-        var rejected = Install.Rejected with { Pinned = pinned };
+        var rejected = Install.Rejected with { Pinned = pinned, Failure = "folderPath" };
         try
         {
             string? root = InstallPolicy.GameFolder(path, game);
             if (root == null || !OrdinaryFolder(root)) return new(rejected);
             if (!pinned && !File.Exists(Path.Join(root, game.Exe)))
             {
+                rejected = rejected with { Failure = "folderExe" };
                 root = InstallPolicy.NormalizeFolder(Path.Join(root, game.Folder), game.Folder);
                 if (root == null || !OrdinaryFolder(root)) return new(rejected);
             }
 
-            string? version = InstallPolicy.ParseIni(ReadText(Path.Join(root, "config.ini"), 65536), game);
-            if (version == null || Version.Parse(version) > Version.Parse(release.Version)) return new(rejected);
+            rejected = rejected with { Failure = "folderConfig" };
+            string? version;
+            bool fromRegistration = false;
+            string VersionInfo() => ReadText(Path.Join(root, "version_info"), 128).TrimEnd('\r', '\n');
+            try
+            {
+                string config = ReadText(Path.Join(root, "config.ini"), 65536);
+                version = InstallPolicy.ParseIni(config, game);
+                if (version == null && game.Key == "nap")
+                {
+                    rejected = rejected with { Failure = "folderChannel" };
+                    version = InstallPolicy.ParseIni(config, game, VersionInfo());
+                }
+            }
+            catch (FileNotFoundException) when (game.Key == "nap" && rejected.Failure == "folderConfig")
+            {
+                // Only the official 1_1 registration for this exact folder can replace a missing INI.
+                // Never fall back for invalid, inaccessible or conflicting configuration.
+                using var key = Registry.CurrentUser.OpenSubKey($@"{HypRoot}\{game.Biz}", writable: false);
+                if (key == null) return new(rejected);
+                version = InstallPolicy.RegisteredNapVersion(game, root, ReadValue(key, "GameBiz"),
+                    ReadValue(key, "GameInstallPath"), VersionInfo());
+                if (version == null) return new(rejected);
+                fromRegistration = true;
+            }
+            if (version == null) return new(rejected with { Failure = "folderChannel" });
+            if (Version.Parse(version) > Version.Parse(release.Version)) return new(rejected with { Failure = "folderVersion" });
+            rejected = rejected with { Failure = "folderIdentity" };
             string data = Path.Join(root, Path.GetFileNameWithoutExtension(game.Exe) + "_Data");
-            if (!OrdinaryFolder(data) || !InstallPolicy.ProductMatches(ReadText(Path.Join(data, "app.info"), 1024), game))
+            if (!OrdinaryFolder(data)) return new(rejected);
+            string identity = ReadText(Path.Join(data, "app.info"), 1024);
+            if (!InstallPolicy.ProductMatches(identity, game) ||
+                (fromRegistration && !identity.Trim().EndsWith("\n" + game.Title, StringComparison.Ordinal)))
                 return new(rejected);
 
+            rejected = rejected with { Failure = "folderExe" };
             string exe = Path.Join(root, game.Exe);
             file = OpenFile(exe, 2L * 1024 * 1024 * 1024);
+            rejected = rejected with { Failure = "folderSignature" };
             if (!WindowsTrust.Publisher(file)) return new(rejected);
             if (version != release.Version)
                 return new(new Install(InstallStatus.Update, Version: version, Latest: release.Version, Online: release.Online) { Pinned = pinned });
 
+            rejected = rejected with { Failure = "folderDigest" };
+            if (release.Md5 == null && game.PublishedDigest != null) return new(rejected with { Failure = "folderCatalog" });
             string? digest = null;
             if (release.Md5 != null)
             {
@@ -262,6 +313,7 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
             file = null;
             return result;
         }
+        catch (UnauthorizedAccessException) { return new(rejected with { Failure = "folderAccess" }); }
         catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return new(rejected); }
         finally { file?.Dispose(); }
     }
