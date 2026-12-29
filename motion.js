@@ -72,23 +72,25 @@ const motion=(()=>{
       if(active(opening?.fade))opening.fade.effect.target=shade;
       return;
     }
+    const returning=leaving?.back===panel&&leaving.name===prior;
     const resume=leaving?.name===panel&&active(leaving.slide)?pose(leaving.body):null;
     const opacity=leaving?getComputedStyle(leaving.shade).opacity:0;
-    clearExit();
+    if(!returning)clearExit();
     const drawer=el.matches('.drawer'),pop=el.matches('.popover'),nested=opening?.drawer;
     opening={drawer};
-    if(!pointer||document.hidden)return;
+    if(returning||!pointer||document.hidden)return;
     if(reduce.matches){opening.slide=body.animate([{opacity:.1},{opacity:1}],{duration:105});return}
     const start=resume||(drawer?{transform:'translateX('+(nested?22:76)+'px)',opacity:.2}:
       {transform:pop?'translate(-10px,10px) scale(.91)':'translateY(8px) scale(.96)',opacity:0});
     opening.slide=move(body,[start,{transform:'none',opacity:1}],resume?175:drawer?280:pop?185:225,'cubic-bezier(.23,1,.32,1)');
     if(!prior)opening.fade=move(shade,[{opacity},{opacity:1}],135);
   }
-  function panelOut(){
+  function panelOut(back=''){
     const old=layer.firstElementChild;
     const current=opening;
     opening=null;
-    if(!pointer||!old||document.hidden||reduce.matches)return;
+    // Escape must discard the live image immediately, including pending loads.
+    if(!old||document.hidden||reduce.matches||(!pointer&&panel==='shotPreview'))return;
     const el=panelBody(old.firstElementChild);
     const from=pose(el),opacity=getComputedStyle(old).opacity;
     current?.slide?.cancel();current?.fade?.cancel();
@@ -96,13 +98,17 @@ const motion=(()=>{
     old.setAttribute('aria-hidden','true');old.inert=true;old.classList.add('dismissing');
     const surface=document.querySelector('#surface');
     for(const control of old.querySelectorAll('[data-do]'))control.removeAttribute('data-do');
+    // The restored parent takes focus and owns the single backdrop immediately.
+    if(back){old.style.backgroundColor='transparent';old.style.zIndex='9'}
     surface.insertBefore(old,layer);
-    const side=el.matches('.drawer');
-    const end=side?'translateX(46px)':el.matches('.popover')?'translate(-5px,6px) scale(.94)':'scale(.975)';
-    const slide=move(el,[from,{transform:end,opacity:0}],160);
-    const fade=move(old,[{opacity},{opacity:0}],160);
+    const side=el.matches('.drawer'),duration=side?225:185;
+    const end=side?'translateX(76px)':el.matches('.popover')?'translate(-10px,10px) scale(.91)':'translateY(8px) scale(.96)';
+    // Opacity is inherited visually. Fading the body as well as the backdrop
+    // squared the fade and made a 160 ms exit nearly invisible after 50 ms.
+    const slide=move(el,[from,{transform:end,opacity:from.opacity}],duration,'cubic-bezier(.3,.05,.55,1)');
+    const fade=move(old,[{opacity},{opacity:0}],duration,'cubic-bezier(.35,0,.65,1)');
     if(!fade){old.remove();return}
-    leaving={name:panel,body:el,shade:old,slide,fade};
+    leaving={name:panel,back,body:el,shade:old,slide,fade};
     fade.onfinish=fade.oncancel=()=>{old.remove();if(leaving?.shade===old)leaving=null};
   }
   function pageIn(before){

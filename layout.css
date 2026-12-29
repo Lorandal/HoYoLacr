@@ -131,25 +131,29 @@ img{display:block}h1,h2,h3,p{margin:0}h1,h2,h3,b,strong{font-weight:520}h1{font-
 /* Keep one fixed anchor per tool. Each caption takes the same space from
    its left neighbors, so handing off to a displaced icon keeps it under
    the pointer. Only the outermost tool needs room for a longer caption. */
+/* One reversible transition drives the glass, glyph, caption and hit area.
+   Retargeting it mid-sweep must not leave a delayed, empty button behind. */
+@property --tool-open{syntax:"<number>";inherits:true;initial-value:0}
 .toolShortcut{
- position:relative;--side:40px;--extra:var(--slide);--mark:18px;--pad:2px;--open:0;
- width:var(--side);height:var(--side);transition:translate .22s var(--ease),transform .15s var(--ease)
+ position:relative;--side:40px;--extra:var(--slide);--mark:18px;--pad:2px;--tool-open:0;
+ width:var(--side);height:var(--side);transition:--tool-open .15s var(--ease),translate .15s var(--ease),transform .15s var(--ease)
 }
 .launcherShortcut{--extra:88px;--mark:17px;--pad:4px}
 .giftsShortcut{--pad:9px}
 .wallShortcut{--mark:19px}
 .toolShortcut .shortcutFace{
  display:flex;justify-content:flex-end;width:calc(var(--side) + var(--extra));
- max-width:calc(var(--side) + var(--extra) * var(--open));
- clip-path:inset(0 0 0 calc((100% - var(--side)) * (1 - var(--open))) round 14px);
- transition-delay:0s,calc(.22s * (1 - var(--open))),0s
+ max-width:none;
+ max-width:calc(var(--side) + var(--extra) * round(up,var(--tool-open),1));
+ clip-path:inset(0 0 0 calc((100% - var(--side)) * (1 - var(--tool-open))) round 14px);
+ transition:background-color .15s ease
 }
 .toolShortcut .shortcutContent{
  width:calc(var(--side) + var(--extra));padding:0 0 0 calc((var(--side) - var(--mark)) / 2 + var(--pad));
- transform:translateX(calc((var(--extra) - var(--pad)) * (1 - var(--open))))
+ transform:translateX(calc((var(--extra) - var(--pad)) * (1 - var(--tool-open))));transition:none
 }
-.toolShortcut .shortcutContent>span{opacity:var(--open);transition:opacity .1s ease calc(.08s * var(--open))}
-.toolShortcut:focus-visible:not(.pointerMoved){--open:1}
+.toolShortcut .shortcutContent>span{opacity:var(--tool-open);transition:none}
+.toolShortcut:focus-visible:not(.pointerMoved){--tool-open:1;transition:none}
 .artTools>.toolShortcut:has(~ .toolShortcut:focus-visible:not(.pointerMoved)){translate:calc(-1 * var(--slide)) 0}
 .artTools:has(:focus-visible:not(.pointerMoved)) .toolShortcut,
 .artTools:has(:focus-visible:not(.pointerMoved)) :is(.shortcutFace,.shortcutContent,.shortcutContent>span){transition:none}
@@ -161,14 +165,13 @@ img{display:block}h1,h2,h3,p{margin:0}h1,h2,h3,b,strong{font-weight:520}h1{font-
  .toolShortcut:before{
   --overhang:calc(-3.25px / var(--scale,1));
   content:"";position:absolute;inset:var(--overhang) var(--overhang) var(--overhang) calc(var(--overhang) - var(--extra));
-  clip-path:inset(0 0 0 calc(var(--extra) * (1 - var(--open))) round 17px);transition:clip-path .22s var(--ease)
+  clip-path:inset(0 0 0 calc(var(--extra) * (1 - var(--tool-open))) round 17px)
  }
- .artTools:not(:has(:focus-visible:not(.pointerMoved)))>.toolShortcut:hover,.eventGifts:hover{--open:1}
+ .artTools:not(:has(:focus-visible:not(.pointerMoved)))>.toolShortcut:hover,.eventGifts:hover{--tool-open:1}
  .artTools:not(:has(:focus-visible:not(.pointerMoved)))>.toolShortcut:has(~ .toolShortcut:hover){translate:calc(-1 * var(--slide)) 0}
  .artTools>.toolShortcut:hover .shortcutFace{background-color:#101a36af}
  .artTools>.toolShortcut:disabled:hover{opacity:1}
  .eventGifts:hover .shortcutFace{background-color:#eaf0ff}
- .toolShortcut:focus-visible:not(.pointerMoved):before,.artTools:has(:focus-visible:not(.pointerMoved)) .toolShortcut:before{transition:none}
 }
 .news{position:absolute;left:var(--gutter);bottom:clamp(32px,6.2vh,88px);width:clamp(304px,min(26.4vw,46vh),448px);color:white}
 .newsDeck{position:relative;transform-origin:left bottom;box-shadow:0 14px 33px #07183130;border-radius:17.4834px}
