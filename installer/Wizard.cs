@@ -1,5 +1,6 @@
 // The wizard uses inbox .NET Framework. No WebView2, .NET 10, or network needed.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -24,6 +25,10 @@ internal sealed class Wizard
     private readonly TextBox location;
     private readonly Button primary;
     private readonly bool remove, upgrade, fonts, automatic;
+    private readonly Version target;
+    private readonly string packageDigest;
+    private readonly DispatcherTimer detect = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+    private string recovery;
     private readonly Process parent;
     private bool busy, done, failed, consent, downloading, stopping;
     private int exitCode;
@@ -32,6 +37,18 @@ internal sealed class Wizard
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 5 && args[0] == "--verify-install")
+        {
+            // The worker repeats identification after prerequisites and immediately before replacement.
+            try
+            {
+                string proof;
+                if (Inspect(args[4], new Version(args[1]), args[2], args[3] == "fonts", out proof) == null &&
+                    proof != null && proof == File.ReadAllText(Local("recovery"), Encoding.Unicode)) return 0;
+            }
+            catch (Exception) { }
+            return 1;
+        }
         try
         {
             var wizard = new Wizard(args);
@@ -58,6 +75,8 @@ internal sealed class Wizard
         automatic = args[1] == "auto";
         upgrade = automatic || args[1] == "upgrade";
         fonts = args[2] == "fonts";
+        Version.TryParse(Regex.Replace(args[3], @"^(?:Beta|Dev)\.|_.*$", ""), out target);
+        packageDigest = args.Length > 6 ? args[6] : "";
         using (var xml = Resource("Wizard.xaml")) window = (Window)XamlReader.Load(xml);
         window.Title = remove ? "HOYO LACR+ 卸载" : "HOYO LACR+ 安装";
         window.Width = Math.Min(window.Width, SystemParameters.WorkArea.Width);
@@ -72,7 +91,16 @@ internal sealed class Wizard
         location = Get<TextBox>("Location");
         location.Text = File.ReadAllText(Local("initial"), Encoding.Unicode);
         ApplyFonts(args.Length >= 6 ? int.Parse(args[5], CultureInfo.InvariantCulture) : -1);
-        location.TextChanged += delegate { Show("Error", false); };
+        detect.Tick += delegate { detect.Stop(); DetectFolder(false); };
+        location.TextChanged += delegate {
+            Show("Error", false);
+            if (!remove && !upgrade && !busy)
+            {
+                SetRecovery(null);
+                detect.Stop();
+                detect.Start();
+            }
+        };
         location.GotKeyboardFocus += delegate { Get<Border>("Field").BorderBrush = Brushes.RoyalBlue; };
         location.LostKeyboardFocus += delegate { Get<Border>("Field").BorderBrush = Brushes.Transparent; };
         Get<Button>("Browse").Click += Browse;
@@ -90,11 +118,12 @@ internal sealed class Wizard
         if (!remove) Label("Space", "约 " + Math.Ceiling(double.Parse(args[4], CultureInfo.InvariantCulture) / 1024) + " MB");
         Label("PathLabel", remove ? "卸载位置" : upgrade ? "当前安装位置" : "安装位置");
         Ready();
+        if (!remove && !upgrade) detect.Start();
         if (automatic) Confirm(null, null);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
         timer.Tick += delegate { Poll(); };
         timer.Start();
-        window.Closed += delegate { timer.Stop(); parent.Dispose(); };
+        window.Closed += delegate { detect.Stop(); timer.Stop(); parent.Dispose(); };
     }
 
     // Copy only verified font bytes into the private wizard directory. WPF
@@ -235,8 +264,77 @@ internal sealed class Wizard
         Get<TextBlock>("Error").BringIntoView();
     }
 
-    private string ValidateFolder(string folder)
+    // Exact installed binaries only. The portable build uses the same name, version and
+    // signing identity. Columns are the signed shared app and both original uninstallers.
+    private static readonly Dictionary<string, string[]> Releases = new Dictionary<string, string[]> {
+        { "0.5.0.50", new[] { "BCD757A6C3F04AD0B723513C5D405D6C8AEE02151ADC31BDC33E0FB3A5C39767",
+            "339D823FF624FCAD176EBCA6FD9878C07C50A4035C1B6AC38A291EC10C1F005B",
+            "3EB2469CA09D5296F67253264DD381D3AACADC4323293C7C06C8D55895D3BFB6" } },
+        { "0.5.0.51", new[] { "284B91F07366F5E501B191DCC414264C076A6DEDFE7984AD121881ED0D5EE811",
+            "766DF0B3E43F4F7748EE8BA910417A0A72C5D3DA8BDB808439FC5C37CEA6029F",
+            "AA304B32BE41678F6D9CC999150EAC7FD17A355E042D5FE7A65057CA6FF8F5E3" } },
+        { "0.5.0.52", new[] { "8A135D762D1675EA68F69F11C197A06F8832AC9161B492DECDDA4573F6FA89A9",
+            "8C3BD183676DF454804E4E3AD615C032334D7B88BCBC250DDC6480F6AEB9AFDF",
+            "27D4EB61488EFC78840B876F8C8DB321CE00FEF61B32A8F2543910B6DC969115" } },
+        { "0.5.0.53", new[] { "E719E96362E7D2CCC844DE3AE9580CAAB82ABAB3A81C6AB9F2DEB3E570FD7F97",
+            "C12FA131A6CB6BE9D798FFFDA485DA614697B8398AC45CC4514C5C8744739FE2",
+            "312654752FDC9145348F913271C473355894B2F32B5CE781D24C2C80D033386E" } },
+        { "0.5.0.54", new[] { "0DEEA99C7BF8323E51ED1E05DEB9A6E55DA1445DD0B3643BB174172D2E9945D8",
+            "F244118DDF93B6B5C8E6D35105108C4A23D4BFEA1F0B7EC3CA80734F3B6E123B",
+            "4AA8F1E6B2C3351F4284C00EEC77B061D7DB89698D349F513D9B4CFB723ABFB0" } }
+    };
+
+    private static string Hash(Stream input)
     {
+        using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "");
+    }
+
+    private static string FileDigest(string file, long limit)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(file); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+            throw new IOException();
+        using (var input = File.OpenRead(file))
+            return input.Length > limit ? "" : Hash(input);
+    }
+
+    private static string Identify(string folder, Version build, string package, out string proof)
+    {
+        proof = null;
+        string app = Path.Combine(folder, "HOYO LACR+.exe");
+        string digest = FileDigest(app, 32 * 1024 * 1024);
+        string uninstall = FileDigest(Path.Combine(folder, "卸载 HOYO LACR+.exe"), 4 * 1024 * 1024);
+        if (digest == null && uninstall == null) return null;
+        if (digest == null) return "这里只找到了卸载程序。请选择包含 HOYO LACR+.exe 的原安装目录。";
+        string[] known;
+        Version installed;
+        var info = FileVersionInfo.GetVersionInfo(app);
+        installed = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
+        Releases.TryGetValue(installed.ToString(), out known);
+#if INSTALLER_TEST
+        using (Stream previous = Resource("previous.exe"))
+        using (Stream uninstaller = Resource("previous-uninstaller.exe"))
+            if (previous != null && uninstaller != null && installed == new Version(0,5,0,52))
+                known = new[] { Hash(previous), Hash(uninstaller), Hash(uninstaller) };
+#endif
+        bool same = installed == build && digest.Length == 64 && digest == package;
+        bool published = known != null && known[0] == digest;
+        if (build == null || (!same && !published))
+            return "无法确认这里的 HOYO LACR+.exe 是安装版。请选择原安装目录，或换一个空文件夹。";
+        if (installed > build) return "这里的启动器版本更高。请使用同版或更新的安装包。";
+        if (uninstall != null && !(published && (uninstall == known[1] || uninstall == known[2])) &&
+            !(same && uninstall.Length == 64 && uninstall == FileDigest(Local("matching-uninstaller.exe"), 4 * 1024 * 1024)))
+            return "原目录里的卸载程序与安装版不符。请先将该文件移出目录，或选择其他位置。";
+        proof = folder + "\n" + digest + "\n" + (uninstall ?? "-");
+        return null;
+    }
+
+    private static string Inspect(string folder, Version build, string package, bool withFonts, out string proof)
+    {
+        proof = null;
         if (folder.Length > 220) return "路径过长，请选择不超过 220 个字符的目录。";
         if (!Regex.IsMatch(folder, @"^[A-Za-z]:\\[^\\]") || folder.Substring(3).Replace("\\", "").IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return "请选择本地磁盘中的文件夹，不能直接安装到盘符根目录。";
@@ -253,15 +351,60 @@ internal sealed class Wizard
                 if (File.Exists(dir.FullName)) return "路径中已有同名文件，请换一个文件夹。";
                 if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0) return "不能安装到链接或重定向目录，请选择普通文件夹。";
             }
-            foreach (string name in new[] { "HOYO LACR+.exe", "卸载 HOYO LACR+.exe", @"Fonts\MiSansVF.ttf", @"Fonts\MiSansL3.otf", @"Fonts\MiSans.LICENSE.txt" })
+            string problem = Identify(folder, build, package, out proof);
+            if (problem != null || !withFonts) return problem;
+            var originals = new Dictionary<string, string> {
+                { "MiSansVF.ttf", "0DDEF90648998900175CFDCA9A6F087A2544C182F130B0AD4F7E94A03A115E79" },
+                { "MiSansL3.otf", "4C4D71526D260D13525F141F2333025C6C77368F598841E110E25C2CAE02B29A" },
+                { "MiSans.LICENSE.txt", "84D7059E1B957AFF8C563F732C82D9E8D75DB66131EDBBC8A9AE3513430C1097" }
+            };
+            string faces = Path.Combine(folder, "Fonts");
+            if (File.Exists(faces) || Directory.Exists(faces) && (File.GetAttributes(faces) & FileAttributes.ReparsePoint) != 0)
+                return "无法使用这个目录下的 Fonts 文件夹，请选择普通文件夹。";
+            foreach (var pair in originals)
             {
-                if (!fonts && name.StartsWith("Fonts")) continue;
-                var file = Path.Combine(folder, name);
-                if (File.Exists(file) || Directory.Exists(file)) return "目录中已有 " + name + "，请选择其他文件夹。";
+                string hash = FileDigest(Path.Combine(faces, pair.Key), 24 * 1024 * 1024);
+                if (hash != null && (proof == null || hash != pair.Value))
+                    return "Fonts 文件夹里已有其他版本的 " + pair.Key + "，请先移出该文件或更换目录。";
             }
         }
         catch (Exception) { return "无法读取该目录，请检查路径或选择其他文件夹。"; }
         return null;
+    }
+
+    private void SetRecovery(string proof)
+    {
+        recovery = proof;
+        primary.Content = proof == null ? "立即安装" : "立即更新";
+        Label("Heading", proof == null ? "安装 HOYO LACR+" : "更新 HOYO LACR+");
+        Label("PathLabel", proof == null ? "安装位置" : "原安装位置");
+    }
+
+    private bool DetectFolder(bool confirm)
+    {
+        detect.Stop();
+        if (busy || done || failed || upgrade || remove) return false;
+        string path = location.Text.Trim().TrimEnd('\\');
+        string proof;
+        string error = Inspect(path, target, packageDigest, fonts, out proof);
+        if (error != null)
+        {
+            SetRecovery(null);
+            if (confirm) Error(error);
+            else if (path.Length > 3 && Regex.IsMatch(path, @"^[A-Za-z]:\\") && Directory.Exists(path))
+            {
+                Label("Error", error);
+                Show("Error", true);
+            }
+            return false;
+        }
+        bool changed = proof != recovery;
+        if (confirm && location.Text != path) location.Text = path;
+        detect.Stop();
+        Show("Error", false);
+        SetRecovery(proof);
+        // A fast Enter on a newly chosen folder must not approve an unseen overwrite.
+        return !changed;
     }
 
     private void Confirm(object sender, RoutedEventArgs e)
@@ -274,15 +417,11 @@ internal sealed class Wizard
             window.Close();
             return;
         }
-        if (!remove && !upgrade)
-        {
-            string path = location.Text.Trim().TrimEnd('\\');
-            string error = ValidateFolder(path);
-            if (error != null) { Error(error); return; }
-            location.Text = path;
-        }
+        if (!remove && !upgrade && !DetectFolder(true)) return;
         try
         {
+            if (recovery != null) File.WriteAllText(Local("recovery"), recovery, Encoding.Unicode);
+            else File.Delete(Local("recovery"));
             File.WriteAllText(Local("selected.tmp"), location.Text, new UnicodeEncoding(false, false));
             File.Move(Local("selected.tmp"), Local("selected"));
         }
@@ -306,7 +445,7 @@ internal sealed class Wizard
         SetProgress(.08);
     }
 
-    private string ProgressTitle { get { return remove ? "正在卸载" : upgrade ? "正在更新" : "正在安装"; } }
+    private string ProgressTitle { get { return remove ? "正在卸载" : upgrade || recovery != null ? "正在更新" : "正在安装"; } }
 
     private void Answer(bool yes)
     {
@@ -421,7 +560,8 @@ internal sealed class Wizard
         Show("Space", false);
         primary.Content = done ? "完成" : "关闭";
         primary.IsDefault = true;
-        Label("Heading", failed ? (remove ? "卸载未完成" : "安装未完成") : remove ? "卸载完成" : upgrade ? "更新完成" : "安装完成");
+        Label("Heading", failed ? (remove ? "卸载未完成" : upgrade || recovery != null ? "更新未完成" : "安装未完成") :
+            remove ? "卸载完成" : upgrade || recovery != null ? "更新完成" : "安装完成");
         Show("Summary", next == "wrong-location");
         Label("Summary", "卸载程序所在的目录与安装记录不符，未删除任何文件。请从 Windows 设置的“已安装的应用”中卸载。");
         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;

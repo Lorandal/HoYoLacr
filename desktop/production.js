@@ -202,7 +202,7 @@
     else if (item.status==='update'){action='official';symbol='out'}
     else if (item.status!=='ready'){action='locate';symbol='folder'}
     const scanning=!initialized||item.status==='checking';
-    let above=button(scanning?'options':'locate',icon(scanning?'reload':'info',16)+
+    let above=button(scanning?'options':'locateGame:'+g,icon(scanning?'reload':'info',16)+
       '<span class="versionState">'+statusText(item,g)+'</span><i></i><span class="versionValue">—</span>'+icon('right',14),
       'modes versionBar','aria-label="'+games[g].name+' · '+statusText(item,g)+'" '+(scanning?'disabled':''));
     if(active(item)){
@@ -241,11 +241,15 @@
     return title('全部游戏')+
       `<p class="sectionNote">${rechecking()?'正在识别国服正式服游戏…':'仅支持国服正式服　·　已识别 '+installed+' 款'}</p>`+
       '<div class="card libraryList">'+rows+'</div>'+
-      (installed<order.length&&!rechecking()?'<p class="sectionNote">选择未识别的游戏可手动定位安装目录。</p>':'')+
+      (installed<order.length&&!rechecking()?'<p class="sectionNote">选择未识别的游戏，即可关联安装目录。</p>':'')+
       footer;
   }
 
   const Gexe=g=>({hk4e:'YuanShen.exe',hkrpg:'StarRail.exe',nap:'ZenlessZoneZero.exe',hyg:'PetitPlanet.exe',bh3:'BH3.exe'})[g];
+  const hypLabel='使用米哈游启动器的路径';
+  const folderChoice=request=>request.startsWith('chooseFolder:')||request.startsWith('useHypFolder:');
+  const folderLocked=g=>playDisabled(g)||state.running.has(g);
+  const hypButton=g=>button('useHypFolder:'+g,hypLabel,'historyPaste',folderLocked(g)?'disabled':'');
 
   function gameOptions(){
     const s=state, g=s.g, G=games[g], item=entry(), ok=item.status==='ready';
@@ -253,14 +257,13 @@
     const note=folderFailure?.source==='options'&&folderFailure.key===g?'':ok?(item.online?'':'版本信息来自上次核验。'):item.status==='checking'?'':
       item.status==='update'?'请在米哈游启动器中更新至 '+item.latest+'。':
       item.status==='missing'?'':folderErrors[item.failure]||'无法核验游戏目录。请重新选择正式服目录，或在米哈游启动器中修复游戏。';
-    const locked=!!task||s.running.has(g)||s.pending.has(g);
+    const locked=folderLocked(g);
     const choose=button('chooseFolder:'+g,ok?'更改位置':'选择目录','textBtn',locked?'disabled':'');
-    const reset=item.pinned?button('resetFolder:'+g,'恢复自动识别','textBtn',locked?'disabled':''):'';
+    const hyp=row('useHypFolder:'+g,hypLabel,'','reload',null,locked?'disabled':'');
     const location=ok?
       button('pathInfo',icon('folder',21)+'<span class="rText">游戏位置</span><span class="rVal">已关联'+icon(s.pathOpen?'up':'down',16)+'</span>','row',`aria-expanded="${!!s.pathOpen}"`)+
-      (s.pathOpen?`<div class="pathDetail"><div>${esc(item.path)}</div><div><span>${item.pinned?'手动定位':'自动识别'}</span>${choose}${reset}</div></div>`:'')
-      :row('chooseFolder:'+g,'游戏位置','选择目录','folder','目录须包含 '+Gexe(g)+'。',locked?'disabled':'')+
-        (item.pinned?row('resetFolder:'+g,'恢复自动识别','','reload',null,locked?'disabled':''):'');
+      (s.pathOpen?`<div class="pathDetail"><div>${esc(item.path)}</div><div><span>${item.pinned?'手动定位':'自动识别'}</span>${choose}</div></div>`+hyp:'')
+      :row('chooseFolder:'+g,'游戏位置','选择目录','folder','目录须包含 '+Gexe(g)+'。',locked?'disabled':'')+hyp;
     const enhancements=optionRows(g,ok);
     const recovery=g==='hkrpg'&&railRecovery?'<div class="railRecovery" role="status"><span>'+railMessage()+'</span>'+
       button('rescan',rechecking()?'正在识别':'重新识别','textBtn',task?'disabled':'')+'</div>':'';
@@ -289,12 +292,17 @@
       group('关于',row('demo','HOYO LACR+','','info',version));
   }
 
-  let folderFailure=null,folderOrigin='';
+  let folderFailure=null,folderOrigin='',locateKey='';
   const folderErrors={
     folderPath:'无法使用此路径。请选择本地磁盘上的游戏目录，避开快捷方式和链接目录。',
     folderExe:'在这个目录里找不到游戏主程序，或无法读取该文件。',
     folderConfig:'游戏配置文件 config.ini 缺失或无法读取，请用米哈游启动器修复游戏。',
-    folderChannel:'安装配置中的渠道信息不符。请选择国服官服的正式版游戏。',
+    folderHypMissing:'未找到米哈游启动器中这款游戏的安装路径。请手动选择目录，或先在米哈游启动器中关联游戏。',
+    folderConfigFormat:'无法解析游戏配置文件 config.ini。请使用米哈游启动器的路径，或先修复游戏。',
+    folderGameMismatch:'安装配置对应的是其他游戏或区服。请选择这款游戏的国服官服目录。',
+    folderChannel:'安装渠道与国服官服不符。请选择国服官服的游戏目录。',
+    folderSubChannel:'安装配置中的子渠道不属于官服。请选择国服官服的游戏目录。',
+    folderAttribution:'配置中的推广信息异常，无法确认安装来源。请使用米哈游启动器的路径，或先修复游戏。',
     folderRegistration:'找到了游戏文件，但还不能确认安装渠道。请先在米哈游启动器中关联这款游戏，再回来重新选择。',
     folderVersionConflict:'主程序和游戏文件的版本不一致。请先在米哈游启动器中完成更新或修复。',
     folderMarker:'缺少版本文件 version_info，请用米哈游启动器修复游戏。',
@@ -312,7 +320,7 @@
   function panelFor(type){
     const extra=window.lacrLedger?.panelFor(type)??window.mys?.panelFor(type)??window.lacrPublic?.panelFor(type);
     if(extra!=null)return extra;
-    const g=state.g, item=entry(g), name=games[g].name;
+    const g=type==='locate'&&locateKey?locateKey:state.g, item=entry(g), name=games[g].name;
     const notLinked=()=>dim('未识别到米哈游启动器',
       '请安装或修复米哈游启动器后重新识别。已核验的正式服游戏仍可直接启动。'+
       '<a class="historyPaste" href="https://launcher.mihoyo.com/" target="_blank" rel="noopener noreferrer">打开米哈游启动器官网 '+icon('out',15)+'</a>',
@@ -327,14 +335,14 @@
       case 'library':case 'first':return gameLibrary();
       case 'options':return gameOptions();
       case 'prefs':return preferences();
-      case 'locate':case 'unverified':
-        if(folderFailure?.source==='home'&&folderFailure.key===g)return dim('未能关联《'+name+'》',esc(folderFailure.message)+
-          (folderFailure.reason==='folderExe'?'<br>请选择包含 '+Gexe(g)+' 的目录。':'')+button('official','打开米哈游启动器','historyPaste'),
-          pair('dismiss','取消','chooseFolder:'+g,'重新选择目录',!!task),'folder');
-        return dim('定位《'+name+'》',
-        (item.status==='rejected'?(folderErrors[item.failure]||'无法确认游戏的安装位置。'):'请选择包含 '+Gexe(g)+' 的游戏目录。')+
-        button('official','打开米哈游启动器','historyPaste'),
-        pair('dismiss','取消','chooseFolder:'+g,'选择目录',!!task),'folder');
+      case 'locate':case 'unverified':{
+        const failed=folderFailure?.source==='locate'&&folderFailure.key===g;
+        const detail=failed?esc(folderFailure.message)+(folderFailure.reason==='folderExe'?'<br>请选择包含 '+Gexe(g)+' 的目录。':''):
+          item.status==='rejected'?(folderErrors[item.failure]||'无法确认游戏的安装位置。'):'手动选择时，目录须包含 '+Gexe(g)+'。';
+        return dim((failed?'未能关联':'定位')+'《'+name+'》',
+          detail+hypButton(g)+button('official','打开米哈游启动器','historyPaste'),
+          pair('dismiss','取消','chooseFolder:'+g,failed?'重新选择目录':'手动选择目录',folderLocked(g)),'folder');
+      }
       case 'official':case 'launcherPath':return officialReady()?dim('米哈游启动器',
         `已核验数字签名　·　${esc(official.version||'')}<span class="file nativePath">${esc(official.path)}</span>`,
         pair('dismiss','关闭','handoff','打开',!!task),'out'):notLinked();
@@ -350,7 +358,7 @@
   function send(request){
     if(task)return;
     folderFailure=null;
-    folderOrigin=request.startsWith('chooseFolder:')?(panel==='options'?'options':state.pane):'';
+    folderOrigin=folderChoice(request)?(panel==='options'?'options':state.pane):'';
     task=request;
     const keepPanel=panel==='library'||panel==='options'||(request==='rescan'&&officialPanel());
     if(request.startsWith('play:')||!keepPanel)hide();
@@ -375,9 +383,11 @@
     send('handoff')
   }
   function locateGame(g,goHome=false){
-    if(playDisabled(g)||state.running.has(g))return;
+    if(folderLocked(g))return;
     if(goHome)changePage('home',g);
-    send('chooseFolder:'+g)
+    folderFailure=null;
+    locateKey=g;
+    show('locate')
   }
   function playGame(g,plain=false){
     if(playDisabled(g))return;
@@ -439,11 +449,10 @@
       if(warning)notify(warning);
       return true;
     }
-    if(a==='chooseFolder'||a==='resetFolder'){
-      if((trusted||window.lacrDesktop.inspect)&&initialized&&!task&&order.includes(value)&&
-        (value===state.g||panel==='historyProblem'&&value===sideGame())&&
-        !state.running.has(value)&&!state.pending.has(value)){
-        if(a==='chooseFolder')window.lacrLedger?.choosingFolder?.(value);
+    if(a==='chooseFolder'||a==='useHypFolder'){
+      const target=panel==='historyProblem'?sideGame():panel==='locate'?locateKey:state.g;
+      if((trusted||window.lacrDesktop.inspect)&&value===target&&!folderLocked(value)){
+        window.lacrLedger?.choosingFolder?.(value);
         send(a+':'+value);
       }
       return true
@@ -489,18 +498,19 @@
       if(panel==='licenses')layer.querySelector('.licenseText')?.append(touchLicense);
       return
     }
-    if(task.startsWith('chooseFolder:')&&['busy','serviceError','touchDenied'].includes(data?.type))
+    if(folderChoice(task)&&['busy','serviceError','touchDenied'].includes(data?.type))
       window.lacrLedger?.folderFinished?.(null);
     if(data?.type==='touchDenied'){task='';refresh();notify('请先阅读风险与免责声明，确认后再启用');return}
     if(data?.type==='serviceError'){task='';initialized=true;refresh();notify('操作未完成，请重新识别或使用官方启动器');return}
     if(data?.type==='busy'){task='';refresh();notify('操作进行中，请稍后重试');return}
     if(data?.type!=='library'||!Array.isArray(data.games))return;
     const first=!initialized,request=task,wasPending=state.pending.has(data.key);
-    const folderMatch=request==='chooseFolder:'+data.key;
-    const folderCommand=request.startsWith('chooseFolder:')||request.startsWith('resetFolder:');
+    const fromHyp=request==='useHypFolder:'+data.key;
+    const folderMatch=request==='chooseFolder:'+data.key||fromHyp;
+    const linked=folderMatch&&data.result===(fromHyp?'folderHypLinked':'folderLinked');
     if(typeof data.result==='string'&&(data.result.startsWith('folder')||data.result==='cancelledFolder')){
-      if(!folderCommand)return;
-      if(!folderMatch&&request!=='resetFolder:'+data.key){
+      if(!folderChoice(request))return;
+      if(!folderMatch||!linked&&['folderLinked','folderHypLinked','folderReset'].includes(data.result)){
         task='';
         window.lacrLedger?.folderFinished?.(null);
         refresh();notify('返回的游戏与所选游戏不一致，请重新选择目录');
@@ -542,7 +552,7 @@
     initialized=true;
     if(!bgiReady&&!bgiBusy)betterGiSend('state');
     if(data.result==='running'||first)window.lacrLedger?.runningChanged();
-    if(data.result==='folderLinked'){
+    if(linked&&entry(data.key).status==='ready'){
       if(state.g===data.key)state.pathOpen=false;
       if(state.pane==='screenshots'&&state.shotGame===data.key)window.lacrShots?.located?.(data.key)
     }
@@ -557,15 +567,14 @@
     else refresh();
     const reselectFolder=folderMatch&&Object.hasOwn(folderErrors,data.result)&&
       !state.running.has(data.key)&&!state.pending.has(data.key);
-    if(!background&&request.startsWith('chooseFolder:')){
-      const linked=folderMatch&&data.result==='folderLinked'&&entry(data.key).status==='ready';
-      window.lacrLedger?.folderFinished?.(data.key,linked?'verified':reselectFolder?'reselect':null);
+    if(!background&&folderChoice(request)){
+      window.lacrLedger?.folderFinished?.(data.key,linked&&entry(data.key).status==='ready'?'verified':reselectFolder?'reselect':null);
     }
     gameSwitch.warmGames();
     const product=games[data.key]?.name||'游戏';
     const messages={
       folderLinked:'已关联《'+product+'》',
-      folderReset:'已恢复使用米哈游启动器的安装记录',
+      folderHypLinked:'已关联米哈游启动器中的《'+product+'》',
       folderBusy:'请先退出'+product+'，再更改位置',
       folderRejected:'目录未通过正式服校验，请选择包含 '+Gexe(data.key)+' 的游戏目录',
       folderSaveFailed:'未能保存游戏位置，请检查配置目录的写入权限',
@@ -605,8 +614,10 @@
     if(reselectFolder){
       const message=folderErrors[data.result];
       messages[data.result]=product+'定位失败。'+message;
-      if(folderOrigin==='home'&&!panel&&state.pane==='home'&&state.g===data.key){
-        folderFailure={key:data.key,message,source:'home',reason:data.result};
+      if(folderOrigin===state.pane&&!panel&&['home','screenshots','events','daily'].includes(state.pane)&&
+          (state.pane==='daily'||navGame()===data.key)){
+        locateKey=data.key;
+        folderFailure={key:data.key,message,source:'locate',reason:data.result};
         show('locate');
         delete messages[data.result];
       }else if(folderOrigin==='options'&&panel==='options'&&state.g===data.key){
@@ -628,5 +639,5 @@
     if(initialHome&&!state.available.size&&!panel)show('library');
   }
   host.addEventListener('message',e=>receive(e.data));
-  window.lacrGames={headerControl,launchButtons,playLabel,playDisabled,playAttributes,panelFor,action,touch,get initialized(){return initialized},get betterGiStarts(){return bgi.starts}};
+  window.lacrGames={headerControl,launchButtons,playLabel,playDisabled,playAttributes,hypButton,panelFor,action,touch,get initialized(){return initialized},get betterGiStarts(){return bgi.starts}};
 })();

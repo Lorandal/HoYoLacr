@@ -109,6 +109,7 @@ $out=[IO.Path]::GetFullPath($OutputDirectory)
 $target=Join-Path $out $installerName
 $params=@('/V2','/INPUTCHARSET','UTF8',"/DAppSource=$($app.FullName)","/DBuildName=$version","/DBuildNumber=$number",
     "/DSizeKB=$([math]::Ceiling($payloadSize/1024)+256)","/DRuntimeSetup=$helper","/DWebViewSetup=$webview","/DWizard=$wizard")
+$params+="/DAppDigest=$sourceHash"
 if($interAt -ge 0){$params+="/DInterAt=$interAt"}
 if($WithFonts){$params+='/DWithFonts'}
 if($TestInstall){

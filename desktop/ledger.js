@@ -364,7 +364,8 @@
       busy:['启动器正在处理其他任务','请稍后重试。'],
       locked:['无法读取本地记录','原记录已保留，请检查 Windows 账户和文件权限。']
     }[problem]||['未能读取全部记录','未保存新记录。请在游戏中重新打开记录页后重试。'];
-    const context=ledgerInfo(methodLabel()+scopeName()+(failedAt?' · '+failedAt:'')+'<br>'+detail);
+    const context=ledgerInfo(methodLabel()+scopeName()+(failedAt?' · '+failedAt:'')+'<br>'+detail)+
+      (locating?window.lacrGames?.hypButton?.(product)||'':'');
     const chooseFolder=()=>pair('dismiss','取消','chooseFolder:'+product,'选择目录',window.lacrGames?.playDisabled?.(product));
     if(method){
       // A used account or QR offer cannot be replayed. Return to the picker

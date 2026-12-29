@@ -63,6 +63,15 @@ Var WizardPid
 Var WizardMode
 Var WizardChoice
 Var WizardFile
+Var Recovery
+
+!ifndef AppDigest
+  !ifdef TestInstall
+    !define AppDigest "0"
+  !else
+    !error "Missing installer payload digest"
+  !endif
+!endif
 
 !ifndef InterAt
   !ifdef TestInstall
@@ -88,6 +97,9 @@ Function ${Prefix}StartWizard
   SetOutPath "$PLUGINSDIR"
   File "/oname=Wizard.exe" "${Wizard}"
   !if "${Prefix}" == ""
+    ; Compare same-build reinstallations against our own uninstaller, never run the old one.
+    StrCmp $WizardMode "install" 0 +2
+    WriteUninstaller "$PLUGINSDIR\matching-uninstaller.exe"
     ; The installer reuses these same NSIS blocks in InstallFiles / InstallFonts.
     ; The uninstaller reads verified bytes from the installed copy instead.
     !if ${InterAt} >= 0
@@ -115,7 +127,7 @@ Function ${Prefix}StartWizard
   System::Call '*$0(i 68)'
   System::Alloc 16
   Pop $1
-  System::Call 'kernel32::CreateProcessW(w "$PLUGINSDIR\Wizard.exe",w "Wizard.exe $3 $WizardMode ${Edition} ${BuildName} ${SizeKB} ${InterAt}",p 0,p 0,i 0,i 0,p 0,w "$PLUGINSDIR",p r0,p r1)i.r2'
+  System::Call 'kernel32::CreateProcessW(w "$PLUGINSDIR\Wizard.exe",w "Wizard.exe $3 $WizardMode ${Edition} ${BuildName} ${SizeKB} ${InterAt} ${AppDigest}",p 0,p 0,i 0,i 0,p 0,w "$PLUGINSDIR",p r0,p r1)i.r2'
   System::Free $0
   System::Call '*$1(p .r0,p .r3,i .r4)'
   System::Free $1
@@ -140,6 +152,8 @@ Function ${Prefix}StartWizard
     ; if the directory displayed by the UI was altered.
     StrCmp $WizardMode "install" 0 accepted
     StrCpy $INSTDIR "$0"
+    IfFileExists "$PLUGINSDIR\recovery" 0 accepted
+    StrCpy $Recovery 1
   accepted:
     ; Suppress only the built-in pages. Restore interactive prompts in
     ; the section. Explicit /S never starts the wizard.
@@ -179,8 +193,10 @@ Var WaitTicks
 Var Installed
 Var StagedApp
 Var StagedRemoval
+Var PriorRemoval
 Var FontFolder
 Var CheckFonts
+Var FontMask
 !ifdef WithFonts
   Var StagedFont
   Var NewFonts
@@ -374,7 +390,8 @@ Function DesktopLink
   done:
 FunctionEnd
 
-Function IsOrphanLink
+!macro LinkCheck Prefix
+Function ${Prefix}IsOrphanLink
   StrCpy $5 0
   !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r1 ""
   ${If} $1 P<> 0
@@ -385,7 +402,11 @@ Function IsOrphanLink
         ${IShellLink::GetPath} $1 '(.r4,${NSIS_MAX_STRLEN},0,4).r3'
         ${If} $3 == 0
         ${AndIf} $4 == "$Orphan\${AppFile}"
-          StrCpy $5 1
+          ${IShellLink::GetArguments} $1 '(.r4,${NSIS_MAX_STRLEN}).r3'
+          ${If} $3 == 0
+          ${AndIf} $4 == ""
+            StrCpy $5 1
+          ${EndIf}
         ${EndIf}
       ${EndIf}
       ${IUnknown::Release} $2 '()'
@@ -393,6 +414,29 @@ Function IsOrphanLink
     ${IUnknown::Release} $1 '()'
   ${EndIf}
 FunctionEnd
+!macroend
+!insertmacro LinkCheck ""
+!insertmacro LinkCheck "un."
+
+!macro RecoverLink Folder Marker
+  DeleteRegValue HKCU "${Key}" "${Marker}"
+  StrCpy $0 "${Folder}\${Product}.lnk"
+  IfFileExists "$0" 0 +4
+  Call IsOrphanLink
+  StrCmp $5 1 0 +2
+  WriteRegDWORD HKCU "${Key}" "${Marker}" 1
+!macroend
+
+!macro RemoveOwnedLink Folder Marker
+  ReadRegDWORD $0 HKCU "${Key}" "${Marker}"
+  ${If} $0 == 1
+    StrCpy $0 "${Folder}\${Product}.lnk"
+    Call un.IsOrphanLink
+    ${If} $5 == 1
+      Delete "${Folder}\${Product}.lnk"
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 !macro RepairLink Folder Marker
   ReadRegDWORD $0 HKCU "${Key}" "${Marker}"
@@ -614,6 +658,32 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; A missing registration is recoverable only with explicit consent from the
+; interactive folder page. Never accept an arbitrary target from /S or /D.
+Function VerifyRecovery
+  StrCmp $Recovery 1 0 done
+  StrCmp $WizardMode "install" 0 changed
+  StrCmp $WizardProcess "" changed
+  StrCmp $Previous "" 0 changed
+  ReadRegStr $0 HKCU "${Key}" "InstallLocation"
+  StrCmp $0 "" check
+  StrCmp $0 $Orphan 0 changed
+  IfFileExists "$Orphan\${AppFile}" changed
+  IfFileExists "$Orphan\${RemoveFile}" changed
+  check:
+    Call CheckInstallPath
+    StrCpy $0 1
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\Wizard.exe" --verify-install "${BuildNumber}" "${AppDigest}" "${Edition}" "$INSTDIR"' $0
+    IfErrors changed
+    StrCmp $0 0 done
+  changed:
+    MessageBox MB_ICONSTOP|MB_OK "安装目录或文件已变更。请重新打开安装包，选择原安装目录。" /SD IDOK
+    SetErrorLevel 13
+    Abort "无法确认原安装目录。"
+  done:
+FunctionEnd
+
 ; Check before leaving the folder page. Repeat before writing for silent installs
 ; and in case a different installer created files during the prerequisites.
 Function CheckDirectory
@@ -627,6 +697,10 @@ Function CheckDirectory
     IfSilent 0 +2
       SetErrorLevel 12
     Abort
+  ${EndIf}
+  ${If} $Recovery == 1
+    Call VerifyRecovery
+    Return
   ${EndIf}
   ${If} $Previous == ""
     IfFileExists "$INSTDIR\${AppFile}" occupied
@@ -654,6 +728,7 @@ FunctionEnd
 ; cross-volume copy. The old launcher remains intact if it is still locked.
 Function ClearStaging
   ${If} $AutoUpdate == 1
+  ${OrIf} $Recovery == 1
     ${If} $StagedApp != ""
       Delete "$StagedApp"
       StrCpy $StagedApp ""
@@ -721,6 +796,7 @@ Function InstallFiles
   Call CheckInstallPath
   SetOverwrite on
   ${If} $AutoUpdate == 1
+  ${OrIf} $Recovery == 1
     GetTempFileName $StagedApp "$INSTDIR"
     IfErrors problem
     GetTempFileName $StagedRemoval "$INSTDIR"
@@ -736,16 +812,46 @@ Function InstallFiles
   ${GetFileVersion} "$StagedApp" $0
   StrCmp $0 "${BuildNumber}" 0 problem
   ${If} $AutoUpdate == 1
+  ${OrIf} $Recovery == 1
     !insertmacro CheckApp
     Call RecheckUpdate
-    System::Call 'kernel32::MoveFileExW(w "$StagedRemoval",w "$INSTDIR\${RemoveFile}",i 9) i.r0'
-    StrCmp $0 1 0 problem
+    Call VerifyRecovery
+    ; Preserve the original pair if a running instance locks the executable
+    ; after the folder was checked. A failed retry must still recognize it.
+    StrCpy $PriorRemoval ""
+    ${If} ${FileExists} "$INSTDIR\${RemoveFile}"
+      ClearErrors
+      GetTempFileName $PriorRemoval "$INSTDIR"
+      IfErrors problem
+      System::Call 'kernel32::MoveFileExW(w "$INSTDIR\${RemoveFile}",w "$PriorRemoval",i 9) i.r0'
+      ${If} $0 != 1
+        Delete "$PriorRemoval"
+        Goto problem
+      ${EndIf}
+    ${EndIf}
+    System::Call 'kernel32::MoveFileExW(w "$StagedRemoval",w "$INSTDIR\${RemoveFile}",i 8) i.r0'
+    StrCmp $0 1 0 restore
     StrCpy $StagedRemoval ""
     System::Call 'kernel32::MoveFileExW(w "$StagedApp",w "$INSTDIR\${AppFile}",i 9) i.r0'
-    StrCmp $0 1 0 problem
+    StrCmp $0 1 0 restore
     StrCpy $StagedApp ""
+    ${If} $PriorRemoval != ""
+      Delete "$PriorRemoval"
+    ${EndIf}
   ${EndIf}
   Return
+  restore:
+  ${If} $StagedRemoval == ""
+    Delete "$INSTDIR\${RemoveFile}"
+  ${EndIf}
+  ${If} $PriorRemoval != ""
+    System::Call 'kernel32::MoveFileExW(w "$PriorRemoval",w "$INSTDIR\${RemoveFile}",i 8) i.r0'
+    ${If} $0 != 1
+      MessageBox MB_ICONSTOP|MB_OK "无法还原旧卸载程序。原文件已保存在以下位置。$\r$\n$PriorRemoval" /SD IDOK
+      SetErrorLevel 15
+      Abort "未能还原旧卸载程序。"
+    ${EndIf}
+  ${EndIf}
   problem:
   Call ClearStaging
   MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "无法写入安装文件。请检查磁盘空间、目录权限和文件占用情况。如有安全防护告警，请取消安装。" /SD IDCANCEL IDRETRY retry
@@ -778,6 +884,20 @@ Section
   !insertmacro Stage "files"
   Call InstallFiles
   !insertmacro Stage "links"
+  !ifdef WithFonts
+    ; Old registered versions own their original fonts. During recovery
+    ; only take ownership of newly written files, never preexisting ones.
+    StrCpy $FontMask 0
+    ${If} $Previous != ""
+    ${AndIf} $FontFolder == "$INSTDIR\Fonts"
+      ClearErrors
+      ReadRegDWORD $FontMask HKCU "${Key}" "FontMask"
+      ${If} ${Errors}
+        StrCpy $FontMask 7
+      ${EndIf}
+    ${EndIf}
+    IntOp $FontMask $FontMask | $NewFonts
+  !endif
   register:
   ClearErrors
   WriteRegStr HKCU "${Key}" "DisplayName" "${Product}"
@@ -792,6 +912,7 @@ Section
   WriteRegDWORD HKCU "${Key}" "EstimatedSize" ${SizeKB}
   !ifdef WithFonts
     WriteRegStr HKCU "${Key}" "FontFolder" "$INSTDIR\Fonts"
+    WriteRegDWORD HKCU "${Key}" "FontMask" $FontMask
   !else
     ; A standard update keeps any previous owned fonts and their uninstall marker.
     ${If} $Previous == ""
@@ -810,6 +931,11 @@ Section
   ${If} $Orphan != ""
     !insertmacro RepairLink "${Programs}" "MenuLink"
     !insertmacro RepairLink "${Desktop}" "DesktopLink"
+  ${EndIf}
+  ${If} $Recovery == 1
+    StrCpy $Orphan "$INSTDIR"
+    !insertmacro RecoverLink "${Programs}" "MenuLink"
+    !insertmacro RecoverLink "${Desktop}" "DesktopLink"
   ${EndIf}
   IfFileExists "${Programs}\${Product}.lnk" done
   ClearErrors
@@ -863,18 +989,27 @@ Section "Uninstall"
     Abort "未能移除程序文件，已停止卸载。"
   ${Loop}
   !insertmacro Stage "links"
-  ReadRegDWORD $0 HKCU "${Key}" "MenuLink"
-  ${If} $0 == 1
-    Delete "${Programs}\${Product}.lnk"
-  ${EndIf}
-  ReadRegDWORD $0 HKCU "${Key}" "DesktopLink"
-  ${If} $0 == 1
-    Delete "${Desktop}\${Product}.lnk"
-  ${EndIf}
+  StrCpy $Orphan "$INSTDIR"
+  !insertmacro RemoveOwnedLink "${Programs}" "MenuLink"
+  !insertmacro RemoveOwnedLink "${Desktop}" "DesktopLink"
   ${If} $CheckFonts == 1
-    !insertmacro RemoveFont "un." "MiSansVF.ttf" 20093424 "${VfHash}"
-    !insertmacro RemoveFont "un." "MiSansL3.otf" 14730752 "${L3Hash}"
-    !insertmacro RemoveFont "un." "MiSans.LICENSE.txt" 9759 "${LicenseHash}"
+    ClearErrors
+    ReadRegDWORD $FontMask HKCU "${Key}" "FontMask"
+    ${If} ${Errors}
+      StrCpy $FontMask 7
+    ${EndIf}
+    IntOp $0 $FontMask & 2
+    ${If} $0 != 0
+      !insertmacro RemoveFont "un." "MiSansVF.ttf" 20093424 "${VfHash}"
+    ${EndIf}
+    IntOp $0 $FontMask & 4
+    ${If} $0 != 0
+      !insertmacro RemoveFont "un." "MiSansL3.otf" 14730752 "${L3Hash}"
+    ${EndIf}
+    IntOp $0 $FontMask & 1
+    ${If} $0 != 0
+      !insertmacro RemoveFont "un." "MiSans.LICENSE.txt" 9759 "${LicenseHash}"
+    ${EndIf}
     RMDir "$INSTDIR\Fonts"
   ${EndIf}
   Call un.CheckInstallPath

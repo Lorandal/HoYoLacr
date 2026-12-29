@@ -30,7 +30,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     internal bool Tracking => starting.Count>0 || PollRail || tracked.Keys.Any(key=>key!="hkrpg");
 
     internal static Product? FolderTarget(string message) =>
-        message.Split(':') is ["chooseFolder" or "resetFolder", var key] ? Product.Find(key) : null;
+        message.Split(':') is ["chooseFolder" or "resetFolder" or "useHypFolder", var key] ? Product.Find(key) : null;
 
     internal string? KnownFolder(Product game)
     {
@@ -119,18 +119,21 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                 else if (folderTarget != null)
                 {
                     bool reset = command.StartsWith("resetFolder:", StringComparison.Ordinal);
-                    if (source is not IGameFolders choices || !reset && string.IsNullOrEmpty(selection))
+                    bool hyp = command.StartsWith("useHypFolder:", StringComparison.Ordinal);
+                    if (source is not IGameFolders choices || !hyp && !reset && string.IsNullOrEmpty(selection))
                         return Snapshot("cancelledFolder", key);
                     var refresh=key=="hkrpg" ? RailRefresh.Requested : RailRefresh.OtherGame;
                     await Task.Run(()=>RefreshRunning(refresh), token);
                     if (tracked.ContainsKey(key!) || starting.ContainsKey(key!)) return Snapshot("folderBusy", key);
                     if (!offline && !reset) await catalog.RefreshAsync(true, token);
-                    result = await Task.Run(() => choices.Choose(folderTarget, reset ? null : selection, catalog[folderTarget]), token);
+                    result = await Task.Run(() => hyp ? choices.UseHyp(folderTarget, catalog[folderTarget])
+                        : choices.Choose(folderTarget, reset ? null : selection, catalog[folderTarget]), token);
                     // Remember only for this session. Never replace a verified game
                     // with a folder whose channel still needs confirmation.
-                    if (result is "folderRegistration" or "folderVersionConflict" or "folderCatalog" or "folderMarker")
+                    if (!hyp && !reset && result is ("folderRegistration" or "folderConfigFormat" or
+                        "folderAttribution" or "folderVersionConflict" or "folderCatalog" or "folderMarker"))
                         pendingFolders[folderTarget.Key] = selection!;
-                    if (result is "folderLinked" or "folderReset")
+                    if (result is "folderLinked" or "folderReset" or "folderHypLinked")
                     {
                         pendingFolders.Remove(folderTarget.Key);
                         await Task.Run(() =>
@@ -139,7 +142,8 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                             installed[key!] = verified.Item;
                             RefreshRunning(refresh);
                         }, token);
-                        if (result == "folderLinked" && !installed[key!].Ready) result = "changed";
+                        if (result != "folderReset" && (!installed[key!].Ready || installed[key!].Pinned == hyp))
+                            result = "changed";
                     }
                 }
                 else if (TouchPreferences.Accepts(command))

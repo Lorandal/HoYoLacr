@@ -39,7 +39,7 @@ internal interface IInstallSource
 internal static class InstallPolicy
 {
     private static readonly Regex NonPublic = new(
-        @"beta|alpha|internal|experimental|trial|preview|staging|devbuild|canary|sandbox|test|global|overseas|bilibili|genshinimpact\.exe|(?:^|[ \\/_-])[cp]bt[0-9]*|测试|測試|内测|内測|先行|体验|體驗|先锋|保密|前瞻|封闭|开发|国际服|渠道服|哔哩|私服",
+        @"beta|alpha|internal|experimental|(?<![a-z])(?:trial|test)|preview|staging|devbuild|canary|sandbox|global|overseas|bilibili|genshinimpact\.exe|(?:^|[ \\/_-])[cp]bt[0-9]*|测试|測試|内测|内測|先行|体验|體驗|先锋|保密|前瞻|封闭|开发|国际服|渠道服|哔哩|私服",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(150));
 
     internal static string? NormalizeFolder(string path, string? expectedLeaf = null)
@@ -74,10 +74,12 @@ internal static class InstallPolicy
 
     internal sealed record InstallConfig(string? Version, bool Retail, bool Complete);
 
-    // Missing campaign data is common after moving a game. A conflicting field
-    // is never treated as missing, even when the executable is genuine.
     internal static InstallConfig? ReadConfig(string content, Product game)
+        => ReadConfig(content, game, false, out _);
+
+    internal static InstallConfig? ReadConfig(string content, Product game, bool bound, out string failure)
     {
+        failure = "folderConfigFormat";
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool general = false, seen = false;
         foreach (string raw in content.Split('\n'))
@@ -93,39 +95,101 @@ internal static class InstallPolicy
             }
             if (!general) continue;
             int separator = line.IndexOf('=');
-            if (separator <= 0 || !fields.TryAdd(line[..separator].Trim(), line[(separator + 1)..].Trim())) return null;
+            if (separator <= 0)
+            {
+                if (!bound || Regex.IsMatch(line, @"(?i)^(?:channel|sub_channel|cps|game_biz|game_id)\b")) return null;
+                continue;
+            }
+            string name = line[..separator].Trim().ToLowerInvariant();
+            // HYP plugins own their own metadata. Repeated plugin settings do
+            // not invalidate the channel. Conflicting identity fields always fail.
+            if (name is not ("game_version" or "channel" or "sub_channel" or "cps" or "game_biz" or "game_id" or "uapc")) continue;
+            var value = line[(separator + 1)..].Trim();
+            if (name != "uapc" && value.Length >= 2 && value[0] is '"' or '\'' && value[0] == value[^1])
+                value = value[1..^1].Trim();
+            if (!fields.TryAdd(name, value) && (!bound || fields[name] != value)) return null;
         }
         if (!seen) return null;
         string? version = fields.GetValueOrDefault("game_version");
         if (version == "") version = null;
         var channel = fields.GetValueOrDefault("channel");
         var sub = fields.GetValueOrDefault("sub_channel");
-        var cps = fields.GetValueOrDefault("cps");
-        if (version != null && !Product.IsVersion(version) || channel is not (null or "1") ||
-            sub is not (null or "1") || cps is not (null or "" or "mihoyo" or "hyp_mihoyo") ||
-            (fields.TryGetValue("game_biz", out var biz) && biz != game.Biz) ||
-            (fields.TryGetValue("game_id", out var id) && id != game.Id)) return null;
+        var cps = fields.GetValueOrDefault("cps")?.ToLowerInvariant();
+        if (version != null && !Product.IsVersion(version))
+        {
+            if (!bound || game.PublishedDigest == null || NonPublic.IsMatch(version)) return null;
+            version = null; // Require an exact official executable digest below.
+        }
+        if (channel == "") channel = null;
+        if (sub == "") sub = null;
+        if (channel is not (null or "1")) { failure = "folderChannel"; return null; }
+        if (sub is not (null or "1")) { failure = "folderSubChannel"; return null; }
+        failure = "folderGameMismatch";
+        if ((fields.TryGetValue("game_biz", out var biz) && biz.Length != 0 && biz != game.Biz) ||
+            (fields.TryGetValue("game_id", out var id) && id.Length != 0 && id != game.Id)) return null;
+        bool channelMatch = channel == "1" && sub == "1";
+        bool campaign = cps is "mihoyo" or "hyp_mihoyo";
+        if (!campaign && !string.IsNullOrEmpty(cps))
+        {
+            // A marketing source is not the channel. It can never supply a
+            // retail identity. A verified HYP registration supplies independent evidence.
+            failure = "folderChannel";
+            if (NonPublic.IsMatch(cps) || Regex.IsMatch(cps, @"(?i)bili|b服|taptap|wegame|hoyoverse|(^|[_-])os([_-]|$)"))
+                return null;
+            failure = "folderAttribution";
+            if (!bound || !channelMatch && game.PublishedDigest == null) return null;
+        }
+        failure = "folderConfigFormat";
         bool attributed = false;
         if (fields.TryGetValue("uapc", out string? uapc) && uapc.Length > 0)
         {
             try
             {
                 if (uapc.StartsWith('"')) uapc = JsonSerializer.Deserialize<string>(uapc) ?? "";
+                else if (uapc.StartsWith("{\\\"", StringComparison.Ordinal))
+                    uapc = JsonSerializer.Deserialize<string>("\"" + uapc + "\"") ?? "";
+                if (uapc.Length == 0) uapc = "{}";
                 using var json = JsonDocument.Parse(uapc, new JsonDocumentOptions { MaxDepth = 12 });
-                if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
+                if (json.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
                 var names = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var value in json.RootElement.EnumerateObject())
                 {
-                    if (!names.Add(value.Name) || value.Value.ValueKind != JsonValueKind.Object) return null;
+                    if (!names.Add(value.Name)) return null;
+                    if (value.Name != game.Biz && value.Name != "hyp" &&
+                        (!bound || NonPublic.IsMatch(value.Name) || Regex.IsMatch(value.Name, @"(?i)_(?:cn|os|tw|global)\b")))
+                    { failure = "folderGameMismatch"; return null; }
+                    if (value.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        if (bound && channelMatch && value.Value.ValueKind == JsonValueKind.Null) continue;
+                        return null;
+                    }
                     if (value.Name == game.Biz) attributed = true;
-                    else if (value.Name != "hyp") return null;
+                    foreach (var field in value.Value.EnumerateObject())
+                    {
+                        string key = field.Name.ToLowerInvariant();
+                        if (value.Name == game.Biz &&
+                            ((key == "game_biz" && field.Value.ToString() != game.Biz) ||
+                             (key == "game_id" && field.Value.ToString() != game.Id)))
+                        { failure = "folderGameMismatch"; return null; }
+                        if ((key is "channel" or "sub_channel") && field.Value.ToString() != "1")
+                        {
+                            failure = key == "channel" ? "folderChannel" : "folderSubChannel";
+                            return null;
+                        }
+                    }
                 }
             }
-            catch (JsonException) { return null; }
+            catch (JsonException)
+            {
+                // Unreadable attribution is not proof of a different channel.
+                // Never ignore a possible conflicting identity in broken JSON.
+                if (!bound || !channelMatch || NonPublic.IsMatch(uapc) ||
+                    Regex.IsMatch(uapc, @"(?i)channel|game_biz|game_id|_(?:cn|os|tw)\b|\\u[0-9a-f]{4}")) return null;
+                attributed = false;
+            }
         }
-        bool campaign = cps is "mihoyo" or "hyp_mihoyo";
-        bool channelMatch = channel == "1" && sub == "1";
-        return new(version, channelMatch && (campaign || attributed), channelMatch && campaign && attributed);
+        failure = "";
+        return new(version, channelMatch && (campaign || attributed || bound), channelMatch && campaign && attributed);
     }
 
     internal static string? ParseIni(string content, Product game, string? productionInfo = null)
@@ -164,15 +228,69 @@ internal static class InstallPolicy
 internal interface IGameFolders
 {
     string Choose(Product game, string? folder, PublicBuild release);
+    string UseHyp(Product game, PublicBuild release);
 }
 
-internal sealed class RegisteredInstallations(string? settings = null) : IInstallSource, IGameFolders
+internal sealed record HypBinding(string Biz, string Path)
+{
+    internal bool Unreadable { get; init; }
+    internal string? DirectoryFor(Product game)
+    {
+        if (Biz != "" && Biz != game.Biz) return null;
+        string path = Path.Trim();
+        if (path.Length >= 2 && path[0] == '"' && path[^1] == '"') path = path[1..^1];
+        path = path.Replace('/', '\\').TrimEnd('\\');
+        if (path.EndsWith("\\" + game.Exe, StringComparison.OrdinalIgnoreCase))
+            path = path[..^(game.Exe.Length + 1)];
+        return InstallPolicy.GameFolder(path, game);
+    }
+
+    internal bool Matches(Product game, string root) => Biz == game.Biz &&
+        string.Equals(root, DirectoryFor(game), StringComparison.OrdinalIgnoreCase);
+}
+
+internal sealed class RegisteredInstallations(string? settings = null, Func<Product, HypBinding>? readBinding = null) : IInstallSource, IGameFolders
 {
     private const string HypRoot = @"Software\miHoYo\HYP\1_1";
     private const string HypUninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HYP_1_1_cn";
 
     private static string ReadValue(RegistryKey key, string name)
         => key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "";
+
+    private static HypBinding ReadHyp(Product game)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey($@"{HypRoot}\{game.Biz}", writable: false);
+            return key == null ? new("", "") : new(ReadValue(key, "GameBiz"), ReadValue(key, "GameInstallPath"));
+        }
+        catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return new("", "") { Unreadable = true }; }
+    }
+
+    private HypBinding Binding(Product game) => (readBinding ?? ReadHyp)(game);
+
+    private static string? StandardLocation(Product game)
+    {
+        // Older HYP records can lose the per-game entry. An installation root
+        // supplies a candidate only, never channel evidence for its children.
+        foreach (bool machine in new[]{false, true})
+        {
+            try
+            {
+                using var hive = RegistryKey.OpenBaseKey(machine ? RegistryHive.LocalMachine :
+                    RegistryHive.CurrentUser, RegistryView.Registry64);
+                using var key = hive.OpenSubKey(machine ? HypUninstall : HypRoot, writable:false);
+                if (key == null) continue;
+                string path = ReadValue(key, machine ? "InstallLocation" : "InstallPath");
+                if (InstallPolicy.NormalizeFolder(path) is not string root || !OrdinaryFolder(root)) continue;
+                var folder = Path.Join(root, "games", game.Folder);
+                if (Directory.Exists(folder) && OrdinaryFolder(folder) && File.Exists(Path.Join(folder,game.Exe)))
+                    return folder;
+            }
+            catch (Exception e) when (InstallPolicy.SafeFailure(e)) { }
+        }
+        return null;
+    }
 
     internal static bool OrdinaryFolder(string folder)
     {
@@ -219,7 +337,7 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
                 if (File.Exists(destination)) File.Delete(destination);
                 return "folderReset";
             }
-            using var selected = VerifyFolder(game, release, folder);
+            using var selected = VerifyFolder(game, release, folder, binding: Binding(game));
             if (selected.Item.Status == InstallStatus.Update) return "update";
             if (!selected.Item.Ready) return selected.Item.Failure;
             if (!selected.PathStillMatches) return "folderPath";
@@ -239,29 +357,79 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
         catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { return "folderSaveFailed"; }
     }
 
+    private VerifiedFile FromHyp(Product game, PublicBuild release, HypBinding binding, bool explicitChoice)
+    {
+        if (binding.Biz != "" && binding.Biz != game.Biz)
+            return new(Install.Rejected with { Failure = "folderGameMismatch" });
+        if (binding.Unreadable && explicitChoice) return new(Install.Rejected with { Failure = "folderAccess" });
+        var root = binding.DirectoryFor(game);
+        if (root == null && binding.Path.Length != 0) return new(Install.Rejected with { Failure = "folderPath" });
+        if (root != null)
+        {
+            var result = VerifyFolder(game, release, root, binding: binding);
+            if (explicitChoice || result.Item.Status != InstallStatus.Rejected ||
+                result.Item.Failure is not ("folderPath" or "folderExe") || readBinding != null) return result;
+            var candidate = StandardLocation(game);
+            if (candidate == null || string.Equals(candidate, root, StringComparison.OrdinalIgnoreCase)) return result;
+            using (result) return VerifyFolder(game, release, candidate, binding: binding);
+        }
+        if (!explicitChoice && readBinding == null && StandardLocation(game) is { } fallback)
+            return VerifyFolder(game, release, fallback, binding: binding);
+        return new(Install.Missing);
+    }
+
+    public string UseHyp(Product game, PublicBuild release)
+    {
+        if (!Product.All.Contains(game)) return "folderRejected";
+        try
+        {
+            var binding = Binding(game);
+            using var current = FromHyp(game, release, binding, true);
+            if (current.Item.Status == InstallStatus.Missing) return "folderHypMissing";
+            if (current.Item.Status == InstallStatus.Update) return "update";
+            if (!current.Item.Ready) return current.Item.Failure;
+            if (!current.PathStillMatches || binding != Binding(game)) return "changed";
+            // Follow HYP on every subsequent launch. Do not replace a valid pin
+            // with a stale copy of its path or clear one on a failed lookup.
+            if (settings != null && File.Exists(Setting(game)))
+            {
+                string pin = Setting(game);
+                if (!OrdinaryFolder(Path.GetDirectoryName(pin)!) || (File.GetAttributes(pin) & FileAttributes.ReparsePoint) != 0)
+                    return "folderSaveFailed";
+                File.Delete(pin);
+            }
+            return "folderHypLinked";
+        }
+        catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return "folderSaveFailed"; }
+    }
+
     public VerifiedFile Game(Product game, PublicBuild release)
     {
         if (!Product.All.Contains(game)) return new(Install.Rejected);
-        bool pinned = settings != null && File.Exists(Setting(game));
-        try
+        var binding = Binding(game);
+        Install? failure = null;
+        if (settings != null && File.Exists(Setting(game)))
         {
-            if (pinned)
+            try
             {
-                if (!OrdinaryFolder(Path.GetDirectoryName(Setting(game))!))
-                    return new(Install.Rejected with { Pinned = true });
-                return VerifyFolder(game, release, ReadText(Setting(game), 2048), true);
+                if (!OrdinaryFolder(Path.GetDirectoryName(Setting(game))!)) throw new InvalidDataException();
+                var pinned = VerifyFolder(game, release, ReadText(Setting(game), 2048), true, binding);
+                if (pinned.Item.Ready) return pinned;
+                failure = pinned.Item;
+                pinned.Dispose();
             }
-            using var key = Registry.CurrentUser.OpenSubKey($@"{HypRoot}\{game.Biz}", writable: false);
-            if (key == null) return new(Install.Missing);
-            if (ReadValue(key, "GameBiz") != game.Biz) return new(Install.Rejected with { Failure = "folderChannel" });
-            string path = ReadValue(key, "GameInstallPath");
-            if (path.Length == 0) return new(Install.Missing);
-            return VerifyFolder(game, release, path);
+            catch (Exception e) when (InstallPolicy.SafeFailure(e))
+            { failure = Install.Rejected with { Pinned = true, Failure = "folderPath" }; }
         }
-        catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return new(Install.Rejected with { Pinned = pinned }); }
+        var automatic = FromHyp(game, release, binding, false);
+        if (failure == null || automatic.Item.Ready ||
+            automatic.Item.Status == InstallStatus.Update && failure.Status == InstallStatus.Rejected) return automatic;
+        automatic.Dispose();
+        return new(failure);
     }
 
-    internal static VerifiedFile VerifyFolder(Product game, PublicBuild release, string path, bool pinned = false)
+    internal static VerifiedFile VerifyFolder(Product game, PublicBuild release, string path, bool pinned = false,
+        HypBinding? binding = null)
     {
         FileStream? file = null;
         var rejected = Install.Rejected with { Pinned = pinned, Failure = "folderPath" };
@@ -293,25 +461,19 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
             }
 
             rejected = rejected with { Failure = "folderConfig" };
+            bool registered = (binding ?? ReadHyp(game)).Matches(game, root);
             InstallPolicy.InstallConfig? config = null;
             try
             {
-                config = InstallPolicy.ReadConfig(ReadText(Path.Join(root, "config.ini"), 65536), game);
-                if (config == null) return new(rejected with { Failure = "folderChannel" });
+                config = InstallPolicy.ReadConfig(ReadText(Path.Join(root, "config.ini"), 65536), game, registered,
+                    out var reason);
+                if (config == null) return new(rejected with { Failure = reason });
             }
             catch (FileNotFoundException) { } // Never mask access, link, decoding or parse errors.
             string? version = config?.Version;
             if (version != null && Version.Parse(version) > Version.Parse(release.Version))
                 return new(rejected with { Failure = "folderVersion" });
 
-            bool registered = false;
-            if (config?.Retail != true || (release.Md5 == null && !config.Complete))
-            {
-                using var key = Registry.CurrentUser.OpenSubKey($@"{HypRoot}\{game.Biz}", writable: false);
-                registered = key != null && ReadValue(key, "GameBiz") == game.Biz &&
-                    string.Equals(root, InstallPolicy.GameFolder(ReadValue(key, "GameInstallPath"), game),
-                        StringComparison.OrdinalIgnoreCase);
-            }
             // A registration can replace missing fields, never an explicit mismatch.
             // Games without a public digest still need their full config or that exact registration.
             bool hasChannel = config?.Complete == true || (release.Md5 != null
@@ -330,17 +492,24 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
                 }
                 catch (FileNotFoundException)
                 {
-                    if (config?.Complete != true) return new(rejected with
+                    if (config?.Complete != true && !(registered && release.Md5 != null)) return new(rejected with
                         { Failure = config == null ? "folderConfig" : "folderMarker" });
                 }
             }
             rejected = rejected with { Failure = "folderIdentity" };
             string data = Path.Join(root, Path.GetFileNameWithoutExtension(game.Exe) + "_Data");
             if (!OrdinaryFolder(data)) return new(rejected);
-            string identity = ReadText(Path.Join(data, "app.info"), 1024);
-            if (!InstallPolicy.ProductMatches(identity, game) ||
-                (config?.Retail != true && !identity.Trim().EndsWith("\n" + game.Title, StringComparison.Ordinal)))
-                return new(rejected);
+            try
+            {
+                string identity = ReadText(Path.Join(data, "app.info"), 1024);
+                if (!InstallPolicy.ProductMatches(identity, game) ||
+                    (!registered && config?.Retail != true && !identity.Trim().EndsWith("\n" + game.Title, StringComparison.Ordinal)))
+                    return new(rejected);
+            }
+            catch (FileNotFoundException) when (registered && release.Md5 != null)
+            {
+                // Identity still has to match both the exact official digest and publisher.
+            }
 
             rejected = rejected with { Failure = "folderExe" };
             string exe = Path.Join(root, game.Exe);
@@ -365,7 +534,7 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
                 else
                 {
                     if (marker != null && marker != identified) return new(rejected with { Failure = "folderVersionConflict" });
-                    if (marker == null && version != null && version != identified && identified == release.Version)
+                    if (!registered && marker == null && version != null && version != identified && identified == release.Version)
                         return new(rejected with { Failure = "folderVersionConflict" });
                     version = identified;
                 }
@@ -395,7 +564,9 @@ internal sealed class RegisteredInstallations(string? settings = null) : IInstal
             string? root = InstallPolicy.NormalizeFolder(ReadValue(key, "InstallLocation"));
             if (root == null || !OrdinaryFolder(root)) return new(Install.Rejected);
             string exe = Path.Join(root, "launcher.exe");
-            if (!ReadValue(key, "DisplayIcon").Trim('"').Replace('/', '\\').Equals(exe, StringComparison.OrdinalIgnoreCase))
+            var icon = ReadValue(key, "DisplayIcon").Trim();
+            if (icon.EndsWith(",0", StringComparison.Ordinal)) icon = icon[..^2].TrimEnd();
+            if (!icon.Trim('"').Replace('/', '\\').Equals(exe, StringComparison.OrdinalIgnoreCase))
                 return new(Install.Rejected);
             file = OpenFile(exe, 512L * 1024 * 1024);
             if (!WindowsTrust.Publisher(file)) return new(Install.Rejected);

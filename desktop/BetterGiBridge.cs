@@ -231,6 +231,7 @@ internal sealed partial class LaunchWindow
         // A different game's launch is not a response to this one.
         if (!play && command is not ("poll" or "probe" or "library" or "rescan") &&
             !command.StartsWith("chooseFolder:", StringComparison.Ordinal) &&
+            !command.StartsWith("useHypFolder:", StringComparison.Ordinal) &&
             !command.StartsWith("resetFolder:", StringComparison.Ordinal)) return;
         try
         {
