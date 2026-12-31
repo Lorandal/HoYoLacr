@@ -145,6 +145,14 @@ function dispatchAction(action,trusted,pointer,restore){
     break;
  }
 }
+// Reuse the loaded cover (including a fallback) for the calendar's colour fill.
+document.addEventListener('load',({target})=>{
+  if(!(target instanceof HTMLImageElement)||!target.matches('.eventName img')||!target.naturalHeight)return;
+  const card=target.closest('.eventRow');
+  if(!card)return;
+  card.style.setProperty('--art-width','calc(var(--bar-h) * '+target.naturalWidth/target.naturalHeight+')');
+  card.style.setProperty('--event-art','url('+JSON.stringify(target.currentSrc)+')');
+},true);
 document.addEventListener('error',({target})=>{
  if(!target?.matches?.('.spendAmount > img.spendCurrency'))return;
  const label=document.createElement('small');

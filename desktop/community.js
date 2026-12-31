@@ -719,9 +719,13 @@
         // Only the visual shell is shared. A verified reading (even a cached
         // one) stays on its own card; a failure belongs to the selected role.
         if(r.note||r.basics)continue;
-        if(needsAuthorization(r)||r.noteAction==='verify'||r.noteError&&!r.defaultWidgetOnly||
-            matching.length>1&&(!r.defaultWidgetOnly||embedded))card.issues.push(r);
-        else if(matching.length===1)card.index=r.index;
+        const fallback=r.defaultWidgetOnly&&!w.fromCache;
+        if(needsAuthorization(r)||r.noteAction==='verify'||r.noteError&&!fallback||
+            matching.length>1&&(!fallback||embedded))card.issues.push(r);
+        else if(matching.length===1){
+          card.index=r.index;
+          card.readDetail=r.noteError;
+        }
         cards.splice(cards.indexOf(r),1);
       }
     }
@@ -734,8 +738,11 @@
   function noteReload(r){
     if(r.index===undefined)return '';
     const retry=r.defaultWidget?'重新读取'+games[r.g].name+'动态':'刷新'+games[r.g].name+'（'+r.nick+'）的便笺';
+    const hint=r.defaultWidget?'重新读取此游戏':'仅刷新此角色';
+    const detail=r.readDetail?esc(r.readDetail):'';
     return button('reloadDaily:'+r.index,icon('reload',18),'noteReload',
-      'aria-label="'+esc(retry)+'" title="'+(r.defaultWidget?'重新读取此游戏':'仅刷新此角色')+'" '+off());
+      'aria-label="'+esc(retry)+'" title="'+hint+(detail?' · '+detail:'')+'" '+
+      (detail?'aria-description="'+detail+'" ':'')+off());
   }
   function noteStatus(r){
     const pending=dailyTarget(r)?(r.g==='hyg'?'正在读取角色基础资料…':'正在读取实时便笺…'):'尚未读取，请点「刷新」';

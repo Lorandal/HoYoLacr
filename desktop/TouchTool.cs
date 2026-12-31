@@ -82,13 +82,13 @@ internal sealed class TouchPreferences(string? root)
 
 internal sealed class TouchTool : IDisposable
 {
-    internal const string Version = "0.7.0";
+    internal const string Version = "0.7.1";
     internal const string ProgramName = "TouchUILaunch.exe";
     private const string LibraryName = "TouchUILaunch.dll";
-    private const string Archive = "TouchUILaunch-v0.7.0-win-x64-standard.zip";
-    private const string ArchiveHash = "437F1C434F2C60A138609E363D9EE806A80E63A5E0E272ECFC683A2A0B5CFF65";
-    private const string ProgramHash = "F4FF443AF7DEE048B4088FC80C36C2676D8542128BF78D70F44AE783597364FC";
-    private const string LibraryHash = "6F30628FE2533D0F3FA3D5987DFE6CA2C2173F6355503E3318B448D4D02BA39F";
+    private const string Archive = "TouchUILaunch-v0.7.1-win-x64-standard.zip";
+    private const string ArchiveHash = "32AEDF6368322DC38AEA13063669E0BD31E15151F717CAAC4E2289CEF7162BC3";
+    private const string ProgramHash = "2576F502EE305D5124BDD6CCFB804AE9198C47F9EBD2084C159357930F939973";
+    private const string LibraryHash = "6266172EDFC2E88009D623F2E129F8BD727B9D681DA967BCBB58BC78D8427B8C";
     private readonly FileStream program, library;
     internal string PathName => program.Name;
     internal bool Unchanged => WindowsTrust.SamePath(program) && WindowsTrust.SamePath(library);

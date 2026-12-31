@@ -36,6 +36,7 @@
   state.logged=false;state.signed.clear();state.linked.clear();
   state.available.clear();
   state.fps.clear();
+  state.fpsTarget={};
   state.mobile.clear();
   state.tool=false;
   state.launcher=false;
@@ -136,6 +137,7 @@
     const saved=JSON.parse(localStorage.getItem(optKey)||'{}');
     keepHdr=saved.hk4e?.keepHdr!==false;
     for(const k of fields)for(const id of order)if(games[id][k]&&saved[id]?.[k]===true)state[k].add(id);
+    for(const id of order)if(games[id].fps&&saved[id]&&validFpsTarget(id,saved[id].fpsTarget))state.fpsTarget[id]=saved[id].fpsTarget;
     for(const id of ['hk4e','hkrpg'])if(saved[id]?.mobile===true)previousTouch.add(id);
   } catch {}
   const privacyKey='lacr.privacy';
@@ -144,10 +146,18 @@
   function saveOptions(){
     const value=Object.fromEntries(order.map(id=>[id,Object.fromEntries(fields.map(k=>[k,!!games[id][k]&&state[k].has(id)]))]));
     value.hk4e.keepHdr=keepHdr;
+    for(const id of order)if(games[id].fps)value[id].fpsTarget=fpsTarget(id);
     for(const id of previousTouch)value[id].mobile=true;
     try{localStorage.setItem(optKey,JSON.stringify(value))}catch{notify('本次更改只在当前窗口有效')}
   }
   const supported=(g,k)=>isChina(g)&&entry(g).modes?.includes(k)===true;
+  function setFpsTarget(g,value){
+    if(g!==state.g||panel!=='options'||entry(g).status!=='ready'||task||state.running.has(g)||state.pending.has(g)||
+       !supported(g,'fps')||!state.fps.has(g)||!validFpsTarget(g,value))return;
+    state.fpsTarget[g]=value;
+    saveOptions();
+    render();
+  }
   const showHdr=g=>g==='hk4e'&&supported(g,'fps')&&state.fps.has(g);
   function enabled(g){
     const modes=fields.filter(k=>supported(g,k)&&state[k].has(g));
@@ -162,7 +172,7 @@
     const fpsInfo=s.pending.has(g)?'启动完成后可调整。':frameApps[g]?'':
       s.running.has(g)?(Number.isInteger(displayFps)?'帧率设置为 '+displayFps+' 帧，实际帧率可能不同。':'无法读取游戏帧率设置。'):
       '需将画质设为「自定义」。退出游戏后恢复原帧率。';
-    return (a.fps?toggle('fps','目标 120 帧',canFps&&s.fps.has(g),fpsInfo,off||!canFps||s.pending.has(g)):'')+
+    return (a.fps?fpsOptions(g,canFps&&s.fps.has(g),fpsInfo,off||!canFps||s.pending.has(g)):'')+
       (showHdr(g)?toggle('keepHdr','保持 HDR 开启',keepHdr,'关闭后，解帧工具不再改动游戏的 HDR 设置，也不会强制关闭 HDR。',off||s.pending.has(g)):'')+
       touchOption(g,off||!supported(g,'touch')||!s.touch.has(g)&&busy)+
       (a.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'',off||s.pending.has(g)||!supported(g,'dx12'))+
@@ -170,11 +180,12 @@
   }
   function warning(){
     if(!consent||consent.g!==state.g)return null;
-    const {g}=consent;
+    const {g}=consent,target=fpsTarget(g);
     const detail=frameApps[g]?'启动器将调用内置组件 '+frameApps[g]+'，仅用于已核验的正式服。组件会独立运行，可能请求管理员权限。'+
       (g==='hk4e'&&state.touch.has(g)?'移动端按钮也由该组件提供。':''):
-      '启动前将自定义画质中的帧率设为 120，退出游戏后恢复原值。若提前关闭启动器，下次打开时恢复。';
-    return dim('启用 120 帧',detail+'<br><br>此设置仅对'+games[g].name+'生效。'+
+      '启动前将自定义画质中的帧率设为 '+target+'，退出游戏后恢复原值。若提前关闭启动器，下次打开时恢复。';
+    const caution=g==='hk4e'&&target>120?'<br><strong class="fpsWarning">'+fpsWarning+'</strong>':'';
+    return dim('启用 '+target+' 帧',detail+caution+'<br><br>此设置仅对'+games[g].name+'生效。'+
       '第三方功能可能影响游戏兼容性或带来账号风险。',pair('options','取消','accept','确认开启'),'speed');
   }
   function switchOption(k){
@@ -208,7 +219,7 @@
   function playAttributes(g){
     const label=playLabel(g),parts=[];
     if(label==='增强启动'||label==='联动启动'||label==='开始游戏'&&planetTouch(g)){
-      for(const m of enabled(g))parts.push(m==='fps'?'120 帧':m==='dx12'?'DX12':'触屏');
+      for(const m of enabled(g))parts.push(m==='fps'?fpsTarget(g)+' 帧':m==='dx12'?'DX12':'触屏');
       if(withBetterGi(g))parts.push('联启 BetterGI');
     }
     const name=games[g].name+(active(entry(g))?' · '+channelLabel(g):'');
@@ -233,8 +244,8 @@
       const info=external?(item.status==='update'?'待更新':'可预下载'):channelLabel(g);
       const version=external?(item.status==='update'?item.latest:item.preload):item.version;
       const modes=enabled(g);
-      const currentModes=modes.map(k=>k==='fps'?'120':k==='dx12'?'DX12':'触屏').join(' · ');
-      const setting=currentModes?('预设 '+(currentModes==='120'?'120 帧':currentModes)):withBetterGi(g)?'联启 BetterGI':'';
+      const currentModes=modes.map(k=>k==='fps'?fpsTarget(g)+(modes.length===1?' 帧':''):k==='dx12'?'DX12':'触屏').join(' · ');
+      const setting=currentModes?'预设 '+currentModes:withBetterGi(g)?'联启 BetterGI':'';
       const observed=isChina(g)&&s.running.has(g)&&g==='hkrpg'&&Number.isInteger(item.configuredFps)?'配置 '+item.configuredFps+' 帧':'';
       const compact=currentModes==='DX12 · 触屏'?currentModes:setting;
       const label=external||!isChina(g)?info:g==='hkrpg'&&railRecovery?'帧率待核实':observed||(s.running.has(g)?'运行中':compact||info);
@@ -449,6 +460,7 @@
       if(!selected||!modes.includes('touch')){notify('当前两项启动设置不能同时使用');return}
     }
     if(g==='hk4e'&&!keepHdr&&modes.includes('fps'))selected+='NoHdr';
+    if(modes.includes('fps')&&fpsTarget(g)!==120)selected+=':'+fpsTarget(g);
     if(!plain&&g==='hk4e'&&isChina(g)&&bgiBusy&&bgiBusy!=='bgi:discover'){notify('正在确认 BetterGI 设置，请稍后再试');return}
     send('play:'+g+(selected?':'+selected:'')+(!plain&&withBetterGi(g)?':bgi':''))
   }
@@ -558,7 +570,7 @@
       const message={
         unavailable:'星布谷地的帧率组件暂不可用，请检查启动设置',
         cancelled:'已取消启动星布谷地的帧率组件',
-        failed:'星布谷地的帧率组件启动失败，请尝试单独开启 120 帧'
+        failed:'星布谷地的帧率组件启动失败，请尝试单独开启帧率调整'
       }[data.result];
       if(message)notify(message);
       return;
@@ -680,7 +692,7 @@
       touchFailed:'触屏组件校验或启动失败。可在启动设置中选择「'+plainLabel(data.key)+'」',
       touchChanged:'触屏组件已变化，请检查组件文件后重试',
       alreadyStarting:product+'正在启动，请勿重复操作',
-      toolStarting:'正在通过 120 帧组件启动'+product,
+      toolStarting:'正在通过帧率组件启动'+product,
       toolConflict:'请先退出已运行的游戏或帧率工具，再重新启动',
       toolUnexpected:'帧率组件目录含未知文件，本次启动已中止。可选择「'+plainLabel(data.key)+'」',
       toolIntegrity:'帧率组件与当前版本不符，本次启动已中止。可选择「'+plainLabel(data.key)+'」',
@@ -732,5 +744,5 @@
     if(initialHome&&!state.available.size&&!panel)show('library');
   }
   host.addEventListener('message',e=>receive(e.data));
-  window.lacrGames={headerControl,launchButtons,playLabel,playDisabled,playAttributes,hypButton,panelFor,action,touch,isChina,hasChina,get initialized(){return initialized},get betterGiStarts(){return bgi.starts}};
+  window.lacrGames={headerControl,launchButtons,playLabel,playDisabled,playAttributes,hypButton,panelFor,action,touch,setFpsTarget,isChina,hasChina,get initialized(){return initialized},get betterGiStarts(){return bgi.starts}};
 })();

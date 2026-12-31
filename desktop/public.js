@@ -320,12 +320,6 @@
     }
     return false;
   }
-  // The widest official event illustrations place the character and equipment
-  // on opposite sides. Centre cropping these strips hides both subjects.
-  document.addEventListener('load',({target})=>{
-    if(!(target instanceof HTMLImageElement)||!target.matches('.eventName img,.eventModal .eventBanner'))return;
-    target.classList.toggle('wideEventArt',target.naturalHeight>0&&target.naturalWidth>=5*target.naturalHeight);
-  },true);
   function panelFor(type){
     if(type==='backgrounds')return gallery(state.g);
     if(type==='eventChooser')return chooseGame(false,eventGames);
@@ -350,7 +344,7 @@
     for(const n of page.querySelectorAll('.eventBoard .until[data-end]')){
       const begin=+n.dataset.begin,end=+n.dataset.end;
       const value=eventClock(begin,end,now,!!n.dataset.afterUpdate);
-      if(n.textContent!==value)n.textContent=value;
+      updateEventClock(n,value);
       n.classList.toggle('soon',now>=begin&&now<end&&end-now<=172800000)
     }
     clockTimer=setTimeout(tick,1010-now%1000);
@@ -382,7 +376,8 @@
     const empty=problem=>loading?'正在加载活动日程…':record?.offline?'活动日程更新失败，请稍后重试。':problem?problem+'更新失败，请稍后重试。':'';
     const rank=e=>e.finish<=now?2:e.begin>now?1:0;
     const seen=new Set();
-    let pools='',other='';
+    let pools='';
+    const other=[];
     for(const e of list.sort((a,b)=>rank(a)-rank(b)||(rank(a)===1?a.begin-b.begin:rank(a)===2?b.finish-a.finish:a.finish-b.finish))){
       if(t===1&&rank(e)!==0||t===2&&rank(e)!==1)continue;
       const pool=!e.outside&&e.category===poolLabels[g];
@@ -396,11 +391,12 @@
       const art='<img loading="'+(pool?'eager':'lazy')+'" class="'+(pool?'poolCover':'')+'" alt=""'+backup+' src="'+esc(picture)+'">';
       const body=pool?poolContent(e):eventName(art,e.title);
       const date=(e.startNote?stamp(e.begin)+' '+e.startNote:display(e.begin))+' – '+display(e.finish);
-      const card=eventCard(body+eventTiming(e.begin,e.finish,now,date,!!e.startNote),e.link,e.title+' · '+date,pool?art:null);
-      if(pool)pools+=card;else other+=card
+      const content=body+eventTiming(e.begin,e.finish,now,date,!!e.startNote),title=e.title+' · '+date;
+      if(pool)pools+=eventCard(content,e.link,title,art);
+      else other.push({begin:e.begin,finish:e.finish,body:content,link:e.link,title})
     }
     const daily=window.mys?.eventDaily?.(g)||'';
-    return eventBoard(g,t,reload,pools,other,daily,empty(missing),empty(record?.unavailable?.get('banners')||record?.unavailable?.get('game')))
+    return eventBoard(g,t,reload,pools,eventCalendar(other,now),daily,empty(missing),empty(record?.unavailable?.get('banners')||record?.unavailable?.get('game')))
   }
   document.addEventListener('error',({target})=>{
     if(!(target instanceof HTMLImageElement)||!target.closest('.eventBoard'))return;

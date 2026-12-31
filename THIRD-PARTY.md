@@ -17,11 +17,11 @@ HOYO LACR+ 是独立开发的非官方项目，与米哈游、HoYoverse 及下�
 | --- | --- | ---: | --- |
 | [genshin-fps-unlock v3.6.1](https://github.com/34736384/genshin-fps-unlock/releases/tag/v3.6.1) · [MIT](desktop/Components/hk4e.LICENSE.txt) | `unlockfps_nc_signed.exe` | 3514760 | `9112fbe64c1cba4a1537c4467ad153d9d37b2d50fad5a70de6a10cb8f09bbf8d` |
 | [PetitPlanet_fps_unlock v1.2.1](https://github.com/AizawaHikaru233/PetitPlanet_fps_unlock/releases/tag/v1.2.1) · [MIT](desktop/Components/hyg.LICENSE.txt) | `PetitPlanetFPSUnlocker.exe` | 1041793 | `1643f825fb5983501d36cea752b5574710bf5c1e7e41150d71fcdb4fff78271c` |
-| [TouchUILaunch 0.7.0 Standard](https://github.com/Jerry12228/TouchUILaunch/releases/tag/0.7.0) · [GPL-3.0-only](https://github.com/Jerry12228/TouchUILaunch/blob/ffa55db23292047c91c2512cb6746638964ded37/LICENSE) | `TouchUILaunch-v0.7.0-win-x64-standard.zip` | 816632 | `437f1c434f2c60a138609e363d9ee806a80e63a5e0e272ecfc683a2a0b5cff65` |
+| [TouchUILaunch 0.7.1 Standard](https://github.com/Jerry12228/TouchUILaunch/releases/tag/0.7.1) · [GPL-3.0-only](https://github.com/Jerry12228/TouchUILaunch/blob/2a0ef7da146a70725233fc5c1b318f82537a1273/LICENSE) | `TouchUILaunch-v0.7.1-win-x64-standard.zip` | 793587 | `32aedf6368322dc38aea13063669e0bd31e15151f717caac4e2289cef7162bc3` |
 
 **离线准备**可从上表对应发行页取得同名原件，放入 `desktop/Components/` 后执行 `-VerifyOnly`。不要改名、重压缩或使用其他版本替代。下载中断时保留已通过校验的文件，恢复网络后可重试。已有文件不匹配时脚本会停止且不会覆盖，请先核实版本与来源。若安全软件告警，请停止操作并保留告警记录。摘要只能核对文件是否一致。
 
-发布含这些组件的安装包时，应保留上游版权和许可文本。TouchUILaunch 的 [发行清单](https://github.com/Jerry12228/TouchUILaunch/releases/download/0.7.0/release.json) 指向[对应源码提交](https://github.com/Jerry12228/TouchUILaunch/tree/ffa55db23292047c91c2512cb6746638964ded37)。随包保留 `LICENSE`、`THIRD-PARTY-NOTICES.txt` 及 `licenses/` 中 GI/SR、HDE64、MinHook 的声明。再分发前请按 [GPL 第 6 条](https://spdx.org/licenses/GPL-3.0-only.html) 核实完整对应源码的提供方式，并在下载处明确说明获取途径。
+发布含这些组件的安装包时，应保留上游版权和许可文本。TouchUILaunch 的 [发行清单](https://github.com/Jerry12228/TouchUILaunch/releases/download/0.7.1/release.json) 指向[对应源码提交](https://github.com/Jerry12228/TouchUILaunch/tree/2a0ef7da146a70725233fc5c1b318f82537a1273)。随包保留 `LICENSE`、`THIRD-PARTY-NOTICES.txt` 及 `licenses/` 中 GI/SR、HDE64、MinHook 的声明。再分发前请按 [GPL 第 6 条](https://spdx.org/licenses/GPL-3.0-only.html) 核实完整对应源码的提供方式，并在下载处明确说明获取途径。
 
 ## 其他构建依赖和资源
 

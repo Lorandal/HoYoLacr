@@ -213,13 +213,38 @@ function eventName(art,title){
 function eventSource(url){
  return typeof url==='string'&&/^https:\/\/(?:www\.miyoushe\.com\/(?:ys|sr|zzz|planet|bh3)\/article\/[1-9]\d{0,16}\/?|(?:(?:sr|zzz)\.mihoyo\.com\/news|www\.bh3\.com\/news\/693)\/[1-9]\d{0,16})$/.test(url);
 }
-function eventCard(body,url,title,poolArt=null){
+function eventCard(body,url,title,poolArt=null,track=''){
  const linked=eventSource(url),caption=esc(title),pool=poolArt!==null;
  const attrs=linked?' href="'+esc(url)+'" target="_blank" rel="noopener noreferrer"':'';
  if(pool)body+=linked?'<a class="poolLink navExternal"'+attrs+' aria-label="'+caption+'">'+poolArt+'</a>':poolArt;
  const card=linked&&!pool?'<a class="eventRow navExternal" title="'+caption+'"'+attrs+'>'+body+'</a>':
    '<article class="eventRow" title="'+caption+'">'+body+'</article>';
- return '<div class="navEvent">'+card+'</div>'
+ return '<div class="navEvent"'+track+'>'+card+'</div>'
+}
+// Each column represents one Beijing calendar day. An end at exactly midnight
+// belongs to the previous day's bar. The tooltip keeps the precise timestamps.
+function eventCalendar(entries,now){
+ if(!entries.length)return {ruler:'',cards:''};
+ const day=ms=>Math.floor((ms+28800000)/86400000),today=day(now);
+ const dates=entries.map(e=>({...e,first:day(e.begin),last:day(e.finish-1)}));
+ const start=Math.max(today-21,Math.min(today-2,...dates.map(e=>e.first)));
+ const end=Math.min(today+42,Math.max(today+4,...dates.map(e=>e.last)));
+ const count=end-start+1,percent=n=>100*n/count+'%';
+ const date=d=>{const t=new Date(d*86400000);return (t.getUTCMonth()+1)+'.'+String(t.getUTCDate()).padStart(2,'0')};
+ // Space the labels from today so a new month cannot push two labels together.
+ const step=Math.ceil(count/8);
+ let ticks='';
+ for(let d=start;d<=end;d++){
+   if((d-today)%step)continue;
+   ticks+='<span style="--tick:'+percent(d-start+.5)+'"'+(d===today?' aria-current="date"':'')+'>'+date(d)+'</span>'
+ }
+ const ruler='<div class="eventScale"><div data-first="'+start+'" data-days="'+count+'" style="--day:'+percent(1)+'">'+ticks+'</div></div>';
+ const cards=dates.map(e=>{
+   const left=Math.max(0,e.first-start),right=Math.max(0,end-e.last),days=count-left-right;
+   const track=' style="--start:'+percent(left)+';--span:'+percent(days)+'"';
+   return eventCard(e.body,e.link,e.title,null,track);
+ }).join('');
+ return {ruler,cards}
 }
 const poolLabels={hk4e:'祈愿',hkrpg:'跃迁',nap:'调频',hyg:'星海唤舟',bh3:'补给'};
 function eventBoard(g,tab,reload,pools,other,daily,error='',poolError=''){
@@ -231,7 +256,7 @@ function eventBoard(g,tab,reload,pools,other,daily,error='',poolError=''){
    (pools||blank(poolError||'暂无符合筛选条件的卡池。'))+'</div></section>'+
    '<section class="eventDaily">'+daily+'</section></aside>'+
    '<section class="timeline"><div class="eventTools"><div class="eventKinds segments">'+kinds+'</div></div>'+
-   '<div class="eventCards">'+(other||blank(error||'暂无符合筛选条件的活动。'))+'</div></section></div></div>'
+   other.ruler+'<div class="eventCards">'+(other.cards||blank(error||'暂无符合筛选条件的活动。'))+'</div></section></div></div>'
 }
 function eventClock(begin,end,now,afterUpdate=false){
  if(now>=end)return '已结束';
@@ -241,10 +266,27 @@ function eventClock(begin,end,now,afterUpdate=false){
  const pair=n=>String(Math.floor(n)).padStart(2,'0');
  return (future?'距开启 ':'距结束 ')+(days?days+' 天 ':'')+pair(secs%86400/3600)+':'+pair(secs%3600/60)+':'+pair(secs%60)
 }
+function eventClockMarkup(value){
+ // Keep each time unit as a single, normally shaped run.
+ return esc(value).replace(/\d+/g,n=>'<span class="clockUnit">'+n+'</span>')
+}
+function updateEventClock(node,value){
+ const old=node.textContent;
+ if(old===value)return;
+ if(old.replace(/\d+/g,'#')!==value.replace(/\d+/g,'#')){
+   node.innerHTML=eventClockMarkup(value);
+   return
+ }
+ const units=value.match(/\d+/g)||[];
+ units.forEach((unit,i)=>{
+   const text=node.children[i].firstChild;
+   if(text.data!==unit)text.data=unit
+ });
+}
 function eventTiming(begin,end,now,period,afterUpdate=false){
  const soon=now>=begin&&now<end&&end-now<=172800000;
  return '<span title="'+esc(period)+'" aria-description="'+esc(period)+'" class="until'+(soon?' soon':'')+'" data-begin="'+begin+
-  '" data-end="'+end+'"'+(afterUpdate?' data-after-update="true"':'')+'>'+eventClock(begin,end,now,afterUpdate)+'</span>'
+  '" data-end="'+end+'"'+(afterUpdate?' data-after-update="true"':'')+'>'+eventClockMarkup(eventClock(begin,end,now,afterUpdate))+'</span>'
 }
 function sampleEventSource(g,i,pic){
  return typeof pic==='number'?news[g].pictures[pic].link:g==='hk4e'&&i===0?news[g].groups[1][0].link:null;
@@ -252,19 +294,21 @@ function sampleEventSource(g,i,pic){
 function events(){
  if(window.lacrPublic)return window.lacrPublic.events();
  const g=state.eventGame,t=state.eventTab||0,start=Date.UTC(2026,11,26,16);
- let pools='',other='';
+ let pools='';
+ const other=[];
  schedules[g].forEach(([n,type,from,to,pic],i)=>{
    const pool=/祈愿|跃迁|频段/.test(type),outside=!pool&&!type.includes('联动主题');
    if(t===1&&(from>0||to<0)||t===2&&from<=0||!pool&&!matchesScope(outside))return;
    const art=img(eventPic(g,pic),pool?'poolCover':'');
    const body=pool?'<b class="poolName">'+esc(n)+'</b>':eventName(art,n);
    const period=fmtDate(from)+' – '+fmtDate(to);
-   const card=eventCard(body+eventTiming(start+from*86400000,start+(to+1)*86400000-1,start,period),sampleEventSource(g,i,pic),n+' · '+period,pool?art:null);
-   if(pool)pools+=card;else other+=card
+   const begin=start+from*86400000,finish=start+(to+1)*86400000-1;
+   const content=body+eventTiming(begin,finish,start,period),link=sampleEventSource(g,i,pic),title=n+' · '+period;
+   if(pool)pools+=eventCard(content,link,title,art);else other.push({begin,finish,body:content,link,title})
  });
  const sample=dailySamples[g],role=myRoles().find(r=>r.g===g);
  const note=connected()&&role&&sample?'<article class="note"><div class="noteName">'+esc(role.nick)+'</div><div class="noteRows">'+
    [[sample[0],sample[1]+' / '+sample[2]],...sample[4]].map(([l,t])=>'<div>'+esc(l)+'<b>'+esc(t)+'</b></div>').join('')+'</div></article>':
    button(connected()?'roles':'login',connected()?'选择游戏角色':'登录后查看便笺','textBtn');
- return eventBoard(g,t,'',pools,other,'<div class="eventTools eventDailyHead"><h2>便笺</h2></div><div class="eventDailyBody eventDailyCards">'+note+'</div>')
+ return eventBoard(g,t,'',pools,eventCalendar(other,start),'<div class="eventTools eventDailyHead"><h2>便笺</h2></div><div class="eventDailyBody eventDailyCards">'+note+'</div>')
 }

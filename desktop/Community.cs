@@ -235,6 +235,13 @@ internal sealed record Daily(string label,int? current,int? max,int seconds,List
                 var sale=Sale(d.Str("video_store_state"))??Sale(d.At("vhs_sale").Str("sale_state"));
                 if(sale!=null)values.Add(["录像店",sale]);
                 var bounty=d.At("bounty_commission");
+                // Some widgets include a 0/0 placeholder alongside the S2 progress.
+                // Choose one section, preserving explicit locks and real zero counts.
+                var s2=d.At("s2_bounty_commission");
+                bool completeS2=Count(s2.Num("num"))!=null&&Count(s2.Num("total"))>0;
+                if(State(bounty,"unlock")!=false&&
+                    (Count(bounty.Num("num"))==null||completeS2&&Count(bounty.Num("total")) is not >0))
+                    bounty=s2;
                 if(Count(bounty.Num("num"))==null&&State(bounty,"unlock")!=false)
                     bounty=d.At("hollow_zero").At("bounty_commission");
                 if(State(bounty,"unlock")==false)values.Add(["悬赏委托","未解锁"]);
@@ -278,11 +285,14 @@ internal sealed record Role(string Game,string Region,string Uid,string Name,str
     internal Daily? Note;
     internal RoleBasics? Basics;
     internal long NoteTime;
+    // Reference only the successful fallback from this read. The widget
+    // payload itself is account-scoped and must never enter the role cache.
+    internal long DefaultWidgetAt;
     internal DateOnly? NoteDay;
     internal void CheckDay(DateOnly today)
     {
         if(NoteDay==today)return;
-        Note=null;Basics=null;NoteTime=0;NoteIssue="";OfferRecord=NeedsVerification=FromCache=false;NoteDay=today;
+        Note=null;Basics=null;NoteTime=DefaultWidgetAt=0;NoteIssue="";OfferRecord=NeedsVerification=FromCache=false;NoteDay=today;
     }
     internal void KeepToday(Role previous,DateOnly today)
     {
@@ -291,7 +301,7 @@ internal sealed record Role(string Game,string Region,string Uid,string Name,str
             Checked=today;Days=previous.Days;Status=previous.Status;Issue=previous.Issue;SignAction=previous.SignAction;
         }
         if(previous.NoteDay!=today||previous.Fingerprint!=Fingerprint)return;
-        Note=previous.Note;Basics=previous.Basics;NoteTime=previous.NoteTime;
+        Note=previous.Note;Basics=previous.Basics;NoteTime=previous.NoteTime;DefaultWidgetAt=previous.DefaultWidgetAt;
         NoteIssue=previous.NoteIssue;OfferRecord=previous.OfferRecord;NeedsVerification=previous.NeedsVerification;FromCache=previous.FromCache;NoteDay=today;
     }
     internal DateOnly? Checked;
@@ -423,7 +433,8 @@ internal sealed partial class Community(ICommunityTransport session,string root,
                 days=r.Checked?.Year==today.Year&&r.Checked?.Month==today.Month?r.Days:null,status=r.Checked==today?r.Status:"unknown",error=r.Checked==today?r.Issue:"",
                 signAction=r.Selected&&r.Checked==today?r.SignAction:"",
                 note=r.Note,basics=r.Basics,noteError=r.NoteIssue,at=r.NoteTime,fromCache=r.FromCache,
-                defaultWidgetOnly=r.NoteIssue==DefaultWidgetNotice,
+                defaultWidgetOnly=r.Note==null&&r.Basics==null&&r.DefaultWidgetAt>0&&
+                    widgets.TryGetValue(r.Game,out var fallback)&&!fallback.fromCache&&fallback.at==r.DefaultWidgetAt,
                 noteAction=!r.Selected||!logged||expired?"":r.NeedsVerification?"verify":
                     r.OfferRecord&&DailyAuth is "none" or "expired" or "mismatch"?"authorize":""
             }).ToArray()});
@@ -909,6 +920,7 @@ internal sealed partial class Community(ICommunityTransport session,string root,
         bool withLogin=DailyAuth=="connected";
         bool hasWidget=hasRecord&&(withLogin||connection==null);
         r.OfferRecord=r.NeedsVerification=false;
+        r.DefaultWidgetAt=0;
         if(r.NoteTime>0)r.FromCache=true;
         string primary="";
         bool widgetOnly=HasPc&&Unified?.HasWebGrant==false;
@@ -1023,7 +1035,9 @@ internal sealed partial class Community(ICommunityTransport session,string root,
                 note=note with{widget=widget};
                 if(widget&&identity==Identity.Unspecified)
                 {
-                    widgets[r.Game]=new(r.Game,note,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                    if(!widgets.TryGetValue(r.Game,out var current)||current.fromCache)
+                        widgets[r.Game]=current=new(r.Game,note,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                    r.DefaultWidgetAt=current.at;
                     r.NoteIssue=primary+DefaultWidgetNotice;
                     return null;
                 }
@@ -1221,6 +1235,7 @@ internal sealed partial class Community(ICommunityTransport session,string root,
                             foreach(var remaining in targets.SkipWhile(x=>!ReferenceEquals(x,r)).Skip(1))
                             {
                                 if(remaining.OfferRecord)continue;
+                                remaining.DefaultWidgetAt=0;
                                 remaining.NoteIssue="本次读取已中止，请稍后刷新";
                             }
                             break;

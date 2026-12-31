@@ -521,7 +521,11 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                 var launch = Request(companion.PathName);
                 foreach (var arg in args) launch.ArgumentList.Add(arg);
                 string result = StartVerified(options, check, launch, token, companion);
-                if (both && result=="touchStarting") planetLaunch = starting[game.Key];
+                if (both && result=="touchStarting")
+                {
+                    var pending = starting[game.Key];
+                    planetLaunch = (pending.Path, pending.Until, options);
+                }
                 return result;
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "cancelled"; }
@@ -594,7 +598,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
             if (needsFps)
             {
                 rollback = true;
-                try { if (!graphics!.Apply(profile!)) return "graphicsChanged"; }
+                try { if (!graphics!.Apply(profile!, options.FpsTarget)) return "graphicsChanged"; }
                 catch (Exception e) when (InstallPolicy.SafeFailure(e)) { return "graphicsChanged"; }
             }
             token.ThrowIfCancellationRequested();
@@ -613,7 +617,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
 
     // Only an explicit two-option launch can schedule this step. A focus probe
     // may notice the game before the periodic poll does, so use the same gate.
-    private (string Path, long Until)? planetLaunch;
+    private (string Path, long Until, LaunchOptions Options)? planetLaunch;
     internal event Action<string>? PlanetResult;
 
     private async Task ContinuePlanetLaunch(CancellationToken token)
@@ -640,7 +644,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                 string runtime=DesktopRuntime.SystemRoot();
                 if (!DesktopRuntime.HasDesktop(runtime,10) && !DesktopRuntime.HasDesktop(runtime,8))
                     return "unavailable";
-                using var component=tool.Prepare(frameRoot,new LaunchOptions(game,Mode.TouchFps),pending.Path,current);
+                using var component=tool.Prepare(frameRoot,pending.Options,pending.Path,current);
                 token.ThrowIfCancellationRequested();
                 if (Now >= pending.Until || !touch.Load().Allows(key)) return "cancelled";
                 if (!WindowsTrust.SamePath(component) || !CanContinue()) return "unavailable";

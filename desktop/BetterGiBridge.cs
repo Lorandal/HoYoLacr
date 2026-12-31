@@ -90,8 +90,8 @@ internal sealed partial class LaunchWindow
         }
         if (!command.EndsWith(":bgi", StringComparison.Ordinal)) return false;
         string raw = command[..^4];
-        if (raw is not ("play:hk4e" or "play:hk4e:fps" or "play:hk4e:touch" or "play:hk4e:both" or
-            "play:hk4e:fpsNoHdr" or "play:hk4e:bothNoHdr") ||
+        if (raw.Split(':') is not (["play","hk4e"] or ["play","hk4e","touch"] or
+            ["play","hk4e","fps" or "both" or "fpsNoHdr" or "bothNoHdr", ..]) ||
             !GameService.Allowed(raw) || betterGiChoice is not { Enabled: true } choice ||
             betterGiBusy || nativeBusy && (!checkingProcesses || deferredAction != null) || !games.CanLinkBetterGi)
         {

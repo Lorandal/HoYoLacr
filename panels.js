@@ -8,6 +8,60 @@ const row=(act,label,value='',k='',desc='',attrs='')=>button(act,`${k?icon(k,21)
 function toggle(act,label,on,sub='',disable=false,symbol=''){
  return button(act,`${symbol?icon(symbol,21):''}<span class="rText">${label}${sub?'<small>'+sub+'</small>':''}</span><span class="switch"></span>`,'row switchRow'+(sub?' detail':''),`role="switch" aria-checked="${on}" ${disable?'disabled':''}`)
 }
+const railTargets=[30,60,120];
+const validFpsTarget=(g,value)=>g==='hkrpg'?railTargets.includes(value):Number.isInteger(value)&&value>=30&&value<=240;
+const fpsTarget=g=>state.fpsTarget?.[g]??120;
+const fpsWarning='超过 120 帧时，游戏在部分场景下可能强制退出。';
+const fpsPosition=(g,value)=>g==='hkrpg'?railTargets.indexOf(value)/2:(value-30)/210;
+function fpsOptions(g,on,info,disabled){
+ const value=fpsTarget(g),control=toggle('fps','最大帧率'+(on?'':' · '+value+' 帧'),on,info,disabled);
+ if(!on)return control;
+ const rail=g==='hkrpg',locked=disabled||state.running.has(g)?'disabled':'';
+ const attrs='step="1" aria-label="最大帧率（帧/秒）" '+locked;
+ const limits='min="30" max="'+(rail?120:240)+'" value="'+value+'" ';
+ const range=rail?'min="0" max="2" value="'+railTargets.indexOf(value)+'" ':limits;
+ const quick=g==='hk4e'?button('fps120','120','fpsStop','aria-label="设为 120 帧" '+locked):rail?'<span>60</span>':'';
+ return control+'<div class="fpsControl" data-game="'+g+'">'+
+   '<div class="fpsScale"><input type="range" data-do="fpsRange" style="--position:'+fpsPosition(g,value)+'" aria-valuetext="'+value+' 帧" '+range+attrs+'>'+
+   '<div class="fpsMarks"><span>30</span>'+quick+'<span>'+(rail?120:240)+'</span></div></div>'+
+   '<label class="fpsField"><input type="number" inputmode="numeric" data-do="fpsNumber" '+limits+attrs+'>帧</label>'+
+   (g==='hk4e'?'<p class="fpsWarning" aria-live="polite" '+(value>120?'':'hidden')+'>'+icon('warning',17)+fpsWarning+'</p>':'')+'</div>'
+}
+function syncFps(control,value){
+ const range=control.querySelector('[data-do=fpsRange]');
+ const g=control.dataset.game,index=g==='hkrpg'?railTargets.indexOf(value):value;
+ if(range.valueAsNumber!==index)range.value=index;
+ range.style.setProperty('--position',fpsPosition(g,value));
+ range.setAttribute('aria-valuetext',value+' 帧');
+ const warning=control.querySelector('.fpsWarning');
+ if(warning)warning.hidden=value<=120;
+}
+function editFps(e){
+ const action=e.target.dataset?.do;
+ if(action!=='fpsRange'&&action!=='fpsNumber'&&action!=='fps120')return;
+ if(e.target.dataset.replacing||e.type==='focusout'&&action!=='fpsNumber'||e.type==='click'&&action!=='fps120')return;
+ const control=e.target.closest('.fpsControl'),g=state.g;
+ if(!control||control.dataset.game!==g||panel!=='options'||e.target.disabled||!state.fps.has(g)||
+    state.running.has(g)||state.pending.has(g)||window.lacrDesktop&&!e.isTrusted&&!window.lacrDesktop.inspect)return;
+ const field=control.querySelector('[data-do=fpsNumber]'),previous=fpsTarget(g);
+ const cancel=e.type==='keydown'&&e.key==='Escape';
+ if(e.type==='keydown'){
+   if(action!=='fpsNumber'||e.isComposing||e.key!=='Enter'&&!cancel)return;
+   if(cancel&&field.value===String(previous))return;
+   e.preventDefault()
+ }
+ const next=action==='fps120'?120:action==='fpsRange'&&g==='hkrpg'?railTargets[e.target.valueAsNumber]:e.target.valueAsNumber;
+ const valid=validFpsTarget(g,next)&&(action!=='fpsNumber'||/^[0-9]+$/.test(field.value));
+ const value=valid&&!cancel?next:previous;
+ if(action!=='fpsNumber'||e.type!=='input')field.value=value;
+ syncFps(control,value);
+ if(e.type==='input'||cancel)return;
+ if(!valid){notify(g==='hkrpg'?'请选择 30、60 或 120 帧':'请输入 30 到 240 之间的整数');return}
+ if(previous===value)return;
+ if(window.lacrGames)window.lacrGames.setFpsTarget(g,value);
+ else {(state.fpsTarget??={})[g]=value;render()}
+}
+for(const type of ['input','change','keydown','click','focusout'])layer.addEventListener(type,editFps);
 const dim=(label,desc,actions='',symbol='info')=>`<div class="modal"><div class="modalIcon">${icon(symbol,28)}</div><h2>${label}</h2><p>${desc}</p>${actions||button('dismiss','知道了','primary full')}</div>`;
 function touchPermission(disabled=false){
  return toggle('injection','允许触屏组件注入 DLL',state.touchEnabled,
@@ -29,8 +83,8 @@ function touchConsent(){
  return `<div class="modal riskModal">
    <div class="riskHeading"><span class="modalIcon">${icon('warning',29)}</span><div><h2>允许触屏组件注入 DLL？</h2><strong>可能导致账号受限或封禁</strong></div></div>
    <div class="riskBody" id="riskBody">
-    <p>TouchUILaunch 0.7.0 没有 Windows 数字签名。向游戏注入 DLL 可能违反游戏协议，也可能导致游戏崩溃或进度丢失。</p>
-    <p>仅限原神、星穹铁道、绝区零和星布谷地国服正式服。授权后需在各游戏的「启动设置」中开启「移动端按钮」。原神同时开启 120 帧时，由帧率组件提供触屏功能。</p>
+    <p>TouchUILaunch 0.7.1 没有 Windows 数字签名。向游戏注入 DLL 可能违反游戏协议，也可能导致游戏崩溃或进度丢失。</p>
+    <p>仅限原神、星穹铁道、绝区零和星布谷地国服正式服。授权后需在各游戏的「启动设置」中开启「移动端按钮」。若同时开启帧率调整，原神的触屏功能将由帧率组件提供。</p>
     <h3>免责声明</h3>
     <p>HOYO LACR+ 是非官方工具，无法保证账号安全或版本兼容。请先核对游戏规则，自行决定是否使用并承担风险。</p>
    </div>
@@ -78,7 +132,7 @@ function options(){
    row('locate','游戏位置','未定位','folder');
  const enhanced=can?group('启动增强',
    (G.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'首次启动会编译着色器。如果游戏出现异常，请关闭此项并重启游戏。'):'')+
-   (G.fps?toggle('fps','目标 120 帧',s.fps.has(g)&&s.tool,'',!s.tool):'')+
+   (G.fps?fpsOptions(g,s.fps.has(g)&&s.tool,'',!s.tool||s.pending.has(g)):'')+
    touchOption(g,!s.tool)+
    (G.mobile?toggle('mobile','移动端按钮',s.mobile.has(g)&&s.tool,'',!s.tool):'')):'';
  return title('启动设置')+`<div class="introRow">${gameImg(g)}<div><b>${G.name}</b><small>正式服${versions[g]?'　'+versions[g]:''}</small></div></div>`+
@@ -238,7 +292,7 @@ function show(type){
  if(before&&before!==type&&navOrigins.get(before)?.parent===type)motion.panelOut(type);
  panel=type;
  const shape=type==='demo'&&window.lacrDesktop?'dialog':['options','backgrounds','prefs','library','demo','import','export','manage','roles','forums','math','allPulls','licenses','gifts'].includes(type)?'drawer':type==='account'?'popover':['uids','recordChooser','eventChooser','shotChooser','chooseScope'].includes(type)?'chooser':type==='first'?'first':type==='end'?'splashShell':'dialog';
- layer.innerHTML=`<div class="veil ${shape}Veil"><section class="${shape}" role="${type==='touchConsent'?'alertdialog':'dialog'}" ${type==='touchConsent'?'aria-describedby="riskBody"':''} aria-modal="true" aria-label="${({options:'启动设置',backgrounds:'背景选择',betterGiConsent:'联启 BetterGI',warning:'启用 120 帧',touchConsent:'触屏组件注入 DLL 的风险和免责声明',prefs:'设置',account:'米哈游账号与工具',manage:'米哈游账号',math:'统计说明',login:'扫码登录',scanned:'手机确认',roles:'选择游戏角色',forums:'选择社区版块',recordChooser:'选择游戏',eventChooser:'选择游戏',shotChooser:'选择游戏',shotPreview:'截图预览',chooseScope:'活动类型',demo:window.lacrDesktop?'关于启动器':'设计预览',library:'全部游戏',first:'首次启动',uids:'选择 UID',import:'导入记录',importPreview:'确认记录',historyUpdate:'更新记录',historyProblem:'更新提示',export:'导出记录',allPulls:'逐抽记录',gifts:'国服兑换码',licenses:'开源许可'})[type]||'提示'}">${contents(type)}</section></div>`;
+ layer.innerHTML=`<div class="veil ${shape}Veil"><section class="${shape}" role="${type==='touchConsent'?'alertdialog':'dialog'}" ${type==='touchConsent'?'aria-describedby="riskBody"':''} aria-modal="true" aria-label="${({options:'启动设置',backgrounds:'背景选择',betterGiConsent:'联启 BetterGI',warning:'启用 '+fpsTarget(state.g)+' 帧',touchConsent:'触屏组件注入 DLL 的风险和免责声明',prefs:'设置',account:'米哈游账号与工具',manage:'米哈游账号',math:'统计说明',login:'扫码登录',scanned:'手机确认',roles:'选择游戏角色',forums:'选择社区版块',recordChooser:'选择游戏',eventChooser:'选择游戏',shotChooser:'选择游戏',shotPreview:'截图预览',chooseScope:'活动类型',demo:window.lacrDesktop?'关于启动器':'设计预览',library:'全部游戏',first:'首次启动',uids:'选择 UID',import:'导入记录',importPreview:'确认记录',historyUpdate:'更新记录',historyProblem:'更新提示',export:'导出记录',allPulls:'逐抽记录',gifts:'国服兑换码',licenses:'开源许可'})[type]||'提示'}">${contents(type)}</section></div>`;
  const el=layer.querySelector('section');
  if(shape==='drawer'){
    const head=el.querySelector(':scope>.panelTop'),foot=el.querySelector(':scope>.panelFoot');
@@ -273,11 +327,18 @@ function hide(){
 function refresh(panelOnly=false){
  const prior=motion.beforeRefresh(),keep=panel,scroll=layer.querySelector('.drawerScroll,section:not(.drawer)')?.scrollTop;
  const suspended=launchControl?.disabled&&launchControl.isConnected,focus=panelFocusSelector(suspended?launchControl:document.activeElement);
+ // Delayed discovery replies can repaint this drawer between two keystrokes.
+ const draft=keep==='options'&&document.activeElement?.dataset?.do==='fpsNumber'?document.activeElement:null;
+ if(draft)draft.dataset.replacing='true';
  if(panelOnly!==true||!keep)render();
  if(keep){show(keep);layer.querySelector('.drawerScroll,section:not(.drawer)').scrollTop=scroll||0;layer.firstChild.classList.add('steady')}
  motion.afterRefresh(prior);
  if(focus){
    const target=(keep?layer:document).querySelector(focus);
+   if(draft&&target&&!target.disabled&&draft.closest('.fpsControl')?.dataset.game===state.g){
+     target.value=draft.value;
+     if(validFpsTarget(state.g,target.valueAsNumber))syncFps(target.closest('.fpsControl'),target.valueAsNumber);
+   }
    if(target?.disabled&&(keep==='options'||keep==='prefs'))launchControl=target;
    else target?.focus({preventScroll:!suspended})
  }

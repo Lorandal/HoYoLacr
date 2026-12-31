@@ -28,7 +28,7 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
     internal byte[] Profile(LaunchOptions options, string path, VerifiedFile? verified = null)
     {
         Product game = options.Game;
-        if (For(options) != this || game != Product.Find(Key) ||
+        if (For(options) != this || game != Product.Find(Key) || !LaunchOptions.ValidTarget(Key, options.FpsTarget) ||
             !InstallPolicy.MatchesExecutable(game, path, verified))
             throw new InvalidDataException();
         if (this == Genshin)
@@ -36,7 +36,7 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
             // v3.6.1 has a dedicated option. Do not pass the legacy command at the same time.
             return JsonSerializer.SerializeToUtf8Bytes(new
             {
-                GamePath = path, FPSTarget = 120, AutoStart = true, AutoClose = true,
+                GamePath = path, FPSTarget = options.FpsTarget, AutoStart = true, AutoClose = true,
                 StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = "",
                 UseMobileUI = options.Mode == Mode.Both, UseHDR = options.KeepHdr
             });
@@ -44,7 +44,7 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
             // In a combined launch the game is already running. Never ask both programs to start it.
-            GamePath = path, FPSTarget = 120, AutoStart = options.Mode != Mode.TouchFps, AutoClose = true,
+            GamePath = path, FPSTarget = options.FpsTarget, AutoStart = options.Mode != Mode.TouchFps, AutoClose = true,
             StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = ""
         });
     }

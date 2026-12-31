@@ -311,7 +311,7 @@ img{display:block}h1,h2,h3,p{margin:0}h1,h2,h3,b,strong{font-weight:520}h1{font-
 .group>h3{height:28px;line-height:18px;margin:0;padding:3px var(--pad) 7px;font-size:13px;color:var(--muted);font-weight:380}
 .row{width:100%;min-height:var(--rowH);padding:12px var(--pad);font-size:17px;font-weight:380;justify-content:flex-start;gap:12px;text-align:left;line-height:1.45;position:relative;white-space:normal}
 .row.detail{padding-block:14px}
-.row+.row:before{content:"";height:1px;position:absolute;inset:0 var(--pad) auto;background:var(--line)}
+:is(.row,.fpsControl)+.row:before{content:"";height:1px;position:absolute;inset:0 var(--pad) auto;background:var(--line)}
 .row:hover:not(:disabled),.noteBottom .textBtn:hover{background-color:rgba(97,117,170,.07)}
 .row>svg{color:#475473}
 .rText{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -320,6 +320,27 @@ img{display:block}h1,h2,h3,p{margin:0}h1,h2,h3,b,strong{font-weight:520}h1{font-
 .switch:after{content:"";background:white;border-radius:50%;width:22px;height:22px;box-shadow:0 1px 4px #0d1b4520;position:absolute;left:3px;transition:transform .24s var(--ease)}
 .switchRow[aria-checked=true] .switch{background:var(--blue)}
 .switchRow[aria-checked=true] .switch:after{transform:translateX(21px)}
+.fpsControl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--item-gap) var(--pad);padding:0 var(--pad) var(--inset);align-items:center}
+.fpsField{display:flex;align-items:center;gap:var(--inline-gap);color:var(--muted);font-size:14px}
+.fpsField input{width:66px;height:40px;padding:0 6px;border:1px solid transparent;border-radius:12px;text-align:center;font:inherit;font-size:17px;font-weight:510;color:var(--ink);background:var(--light)}
+.fpsField input::-webkit-inner-spin-button{appearance:none}
+.fpsField input:hover:enabled{border-color:#bac6ff}
+.fpsField input:disabled,.fpsScale:has(input:disabled){opacity:.6}
+.fpsScale{--thumb:20px;display:grid;min-width:0;gap:0}
+.fpsScale input{width:100%;height:32px;margin:0;cursor:pointer;accent-color:var(--blue);border-radius:10px}
+.fpsScale input:disabled{cursor:default}
+@media(forced-colors:none){
+ .fpsScale input{appearance:none;background:none}
+ .fpsScale input::-webkit-slider-runnable-track{height:8px;border-radius:8px;--offset:calc(var(--thumb)/2 + (100% - var(--thumb))*var(--position));background:linear-gradient(to right,var(--blue) var(--offset),#e4e8f1 var(--offset))}
+ .fpsScale input::-webkit-slider-thumb{appearance:none;width:var(--thumb);height:var(--thumb);margin-top:calc((8px - var(--thumb))/2);border-radius:50%;background:#fff;border:2px solid var(--blue);box-shadow:0 2px 5px #1c397c29}
+ .fpsScale input:active::-webkit-slider-thumb{box-shadow:0 0 0 5px #4d6eff24}
+}
+.fpsMarks{display:flex;align-items:center;justify-content:space-between;position:relative;height:30px;font-size:13px;color:var(--muted);font-weight:440}
+.fpsStop{position:absolute;left:calc(var(--thumb)/2 + (100% - var(--thumb))*3/7);width:52px;height:30px;margin-left:-26px;border-radius:10px;background:#eaf0ff;color:#3153cf;font-weight:550}
+.fpsStop:hover:enabled{background:#dce5ff}
+.fpsWarning{color:var(--risk-text)}
+.fpsControl .fpsWarning:not([hidden]){grid-column:1/-1;display:flex;gap:var(--inline-gap);align-items:flex-start;font-size:14px;line-height:1.5;font-weight:430}
+.fpsWarning svg{margin-top:2px}
 .panelFoot{margin-top:auto;padding:8px 4px 4px}
 .popoverVeil{justify-items:start;align-items:end;background:rgba(6,13,37,.12)}
 .popover{width:320px;border-radius:24px;background:rgba(247,249,255,.88);backdrop-filter:blur(36px) saturate(150%);box-shadow:0 18px 55px #08163838,inset 0 0 0 1px #ffffffa1;margin:0 0 var(--bottom) calc(var(--rail) - 4px);padding:8px;transform-origin:bottom left}
@@ -1247,7 +1268,10 @@ h1.gameHeading{display:flex;align-items:center;white-space:pre;font-size:clamp(2
 .eventBoard .navExternal{color:inherit;text-decoration:none}
 .eventBoard article.eventRow{cursor:default}
 .eventBoard .eventRow:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
-.eventBoard .until{display:flex;align-items:center;font-weight:450}
+.eventBoard .until{display:block;white-space:nowrap;font-weight:450;text-align:right;min-width:10.6em}
+.eventBoard .clockUnit{display:inline-block;width:2ch;text-align:left}
+.eventBoard .clockUnit:first-child:nth-last-child(4){min-width:2ch;width:auto;text-align:center}
+
 .eventBoard .noEvents{
  grid-column:1/-1;align-self:center;color:var(--muted);font-size:14px;line-height:1.6;
  text-align:center;margin:auto;max-width:26em;padding:24px 12px;overflow-wrap:anywhere
@@ -1255,33 +1279,65 @@ h1.gameHeading{display:flex;align-items:center;white-space:pre;font-size:clamp(2
 .eventBoard :is(.eventCards,.eventPoolList):has(>.noEvents:only-child){display:grid;place-content:center}
 .eventBoard .eventCards:has(>.noEvents:only-child){min-height:calc(100% - var(--board-head));grid-template-columns:1fr}
 
-/* 右侧活动卡整行跳转。 */
-.eventBoard .eventCards .eventRow{
- --card-pad:clamp(7px,.56vw,9px);--thumb-h:clamp(50px,4.44vw,66px);display:grid;
- grid-template-columns:calc(var(--thumb-h) * 2.1) minmax(0,1fr) auto;
- align-items:center;gap:clamp(8px,.8vw,14px);
- padding:var(--card-pad) calc(var(--card-pad) + 4px) var(--card-pad) var(--card-pad);
- background:#f5f7fc;box-shadow:inset 0 0 0 1px #263a6109
+/* The calendar scrolls with the existing pane. Both the ruler and the
+   activity bars use the same content edges and Beijing day boundaries. */
+.eventBoard .timeline:has(.eventScale){--scale-height:36px;scroll-padding-top:calc(var(--filter-head) + var(--scale-height))}
+.eventBoard .eventScale{
+ flex:none;position:sticky;top:var(--filter-head);z-index:1;background:white;
+ padding:0 max(4px,calc(var(--board-pad) - 11px)) 8px var(--board-pad);height:var(--scale-height)
 }
-.eventBoard .eventCards .navExternal:hover{background:#edf2ff}
+.eventScale>div{
+ height:100%;position:relative;background:#f2f5fb;border-radius:9px;
+ background-image:linear-gradient(to right,#90a2c962 1px,transparent 1px);
+ background-size:var(--day) 4px;background-position:0 bottom;background-repeat:repeat-x
+}
+.eventScale span{
+ position:absolute;top:50%;transform:translate(-50%,-50%);left:clamp(22px,var(--tick),100% - 22px);
+ text-align:center;min-width:42px;line-height:22px;border-radius:7px;font-size:12px;font-weight:500;color:#52617c
+}
+.eventScale span[aria-current]{background:var(--blue);color:white}
+.eventBoard .eventCards .navEvent{
+ background:repeating-linear-gradient(125deg,#f9fafd 0 5px,#f2f5fa 5px 7px)
+}
+.eventBoard .eventCards .eventRow{
+ --inset:clamp(11px,1vw,16px);--bar-h:clamp(72px,5.7vw,90px);
+ /* Reserve the cover's full-height width before laying out the text. */
+ --text-min:clamp(190px,14.2vw,226px);
+ --card-width:min(100%,max(var(--span),clamp(324px,26vw,380px),var(--art-width,0px) + var(--text-min)));
+ display:grid;width:var(--card-width);margin-left:min(var(--start),100% - var(--card-width));
+ grid-template-columns:minmax(0,1fr) min(var(--art-width,40%),100% - var(--text-min));
+ grid-template-rows:minmax(0,1fr) auto auto minmax(0,1fr);isolation:isolate;overflow:hidden;
+ height:var(--bar-h);color:white;background:#263856
+}
+.eventBoard .eventCards a.eventRow:hover{filter:brightness(1.07);box-shadow:0 2px 8px #22396829}
+.eventBoard .eventCards a.eventRow:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .eventBoard .eventCards .eventName{display:contents}
 .eventBoard .eventCards .eventName img{
- display:block;grid-area:1/1;width:100%;height:var(--thumb-h);aspect-ratio:2.1;
- border-radius:calc(var(--tile-radius) - 3px);object-fit:cover;object-position:50% 28%;background:#e9edf6
+ grid-column:2;grid-row:1/-1;display:block;width:100%;height:100%;min-height:0;min-width:0;
+ object-fit:contain;object-position:right center;
+ mask-image:linear-gradient(to right,transparent,#0002 5%,#000b 16%,#000 26%)
 }
-.eventBoard .eventCards .eventName img.wideEventArt{object-position:15% center}
-.eventBoard .eventCards .eventName>span{display:block;grid-area:1/2;min-width:0}
+/* Diffuse a copy of the actual artwork behind the text. No canvas readback,
+   cross-origin pixel access or extra service is needed. */
+.eventBoard .eventCards .eventRow::before{
+ content:"";grid-column:1/-1;grid-row:1/-1;z-index:-1;
+ background:linear-gradient(90deg,#0e1a37d9 12%,#12234199 58%,#13224422 88%),var(--event-art,none) center/cover;
+ filter:blur(14px) saturate(1.2);transform:scale(1.2)
+}
+.eventBoard .eventCards .eventName>span{
+ grid-column:1;grid-row:2;min-width:0;margin:0 var(--inset) 1px
+}
 .eventBoard .eventCards .eventName b{
- display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
- font-size:clamp(14px,1.1vw,17px);line-height:1.4;margin-bottom:0;font-weight:520
+ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+ overflow:hidden;text-overflow:ellipsis;overflow-wrap:anywhere;
+ font-size:clamp(14px,1.1vw,17px);line-height:1.32;font-weight:550;text-shadow:0 1px 4px #07132d55
 }
-.eventBoard .eventCards .eventRow:not(:has(.eventName img)){grid-template-columns:minmax(0,1fr) auto}
-.eventBoard .eventCards .eventRow:not(:has(.eventName img)) .eventName>span{grid-column:1}
 .eventBoard .eventCards .until{
- justify-content:flex-end;white-space:nowrap;text-align:right;
- font-size:clamp(13px,1.1vw,16px);line-height:1.4;color:#3758c7
+ grid-column:1;grid-row:3;align-self:start;justify-self:start;
+ font-size:clamp(13px,.96vw,15px);line-height:1.4;color:#f1f5ff;margin:2px var(--inset) 0;
+ text-shadow:0 1px 4px #07132d66
 }
-.eventBoard .eventCards .until.soon{color:#b24a25}
+.eventBoard .eventCards .until.soon{color:#ffdfb7}
 
 /* One announcement per row. Keep its artwork below the heading, uncropped. */
 .eventBoard .eventPoolList:not(:has(.noEvents)){
