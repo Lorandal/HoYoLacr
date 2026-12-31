@@ -31,6 +31,8 @@ internal sealed class GiftNetwork:IDisposable
         if(act!=null)return Regex.IsMatch(act,@"\A[a-zA-Z0-9_-]{1,80}\z")&&
             (url==Index||url.StartsWith(Refresh,StringComparison.Ordinal)&&
                 Regex.IsMatch(url[Refresh.Length..],@"\A[a-zA-Z0-9._-]{1,80}&time=[1-9][0-9]{9}\z"));
+        if(url.StartsWith(Posts,StringComparison.Ordinal)&&Regex.IsMatch(url[Posts.Length..],
+            @"\A(?:75276539|378227988)&size=50&offset=[1-9][0-9]{7,16}\z"))return true;
         return url is
             "https://cnb.cool/bettergi/genshin-redeem-code/-/git/raw/main/codes.json" or
             "https://raw.githubusercontent.com/babalae/genshin-redeem-code/main/codes.json" or

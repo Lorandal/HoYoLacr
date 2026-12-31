@@ -78,7 +78,8 @@
        }
      }else{
        if(last===undefined)fresh=true;
-       if(soon&&last!==end)urgent=true;
+       // A corrected cutoff in the same 24-hour window is not a new alert.
+       if(soon&&(!last||end-last>=nearWindow))urgent=true;
      }
    }
    if(changed){
@@ -150,7 +151,7 @@
    badge();
    if(!host||!keys.includes(key)||dwell||background||pending||document.hidden||opened()&&game!==key)return;
    const entry=notice(key);
-   const interval=entry.reconnect?3100:['offline','error'].includes(entry.status)?60000:pollPeriod;
+   const interval=entry.reconnect?3100:['offline','partial','error'].includes(entry.status)?60000:pollPeriod;
    const delay=Math.max(1500,Math.min(interval,entry.last+interval-Date.now()));
    dwell=setTimeout(()=>{
      dwell=null;
@@ -190,7 +191,19 @@
     '</div></div><div class="giftResults" aria-busy="'+!!pending+'">'+results(Date.now())+'</div>';
  }
  function content(){
+   // An unrelated host reply can rebuild the whole drawer via show(), which
+   // replaces the selected node. Restore it after the panel regains focus.
+   if(feedback?.state==='failed'&&window.getSelection()?.toString()===feedback.code)
+     queueMicrotask(selectFailedCode);
    return title('国服兑换码')+'<div class="giftBody">'+body()+'</div>';
+ }
+ function selectFailedCode(){
+   if(!opened()||feedback?.state!=='failed')return;
+   const code=layer.querySelector('.giftHelp')?.previousElementSibling;
+   if(!code)return;
+   const selection=window.getSelection(),range=document.createRange();
+   range.selectNodeContents(code);
+   selection.removeAllRanges();selection.addRange(range);
  }
  function paint(){
    if(!opened())return;
@@ -202,13 +215,7 @@
      const target=wrap.querySelector('[data-do="'+CSS.escape(prior)+'"]:enabled')||wrap.querySelector('[data-do=giftRefresh]');
      target?.focus({preventScroll:true});
    }
-   if(feedback?.state==='failed'){
-     const code=wrap.querySelector('.giftHelp')?.previousElementSibling;
-     if(!code)return;
-     const selection=window.getSelection(),range=document.createRange();
-     range.selectNodeContents(code);
-     selection.removeAllRanges();selection.addRange(range);
-   }
+   selectFailedCode();
  }
  function expire(){
    clearTimeout(expiryTimer);

@@ -38,22 +38,29 @@ internal sealed partial class GiftCodes
             foreach(var field in new[]{"app_path","web_path","link"})
                 if(Preview.Activity(nav.Str(field),game) is string id)ids.Add(id);
         }
+        JsonElement[]? feed=null;
+        async Task<JsonElement[]> OfficialPosts()=>feed??=await AuthorPosts(author,board,now,
+            (url,token)=>get(url,null,token),ct).ConfigureAwait(false);
         if(ids.Count==0)
         {
             // The navigation shortcut may disappear before redemption closes. Only use the newest official announcement.
-            var feed=await Read($"https://bbs-api.mihoyo.com/post/wapi/userPost?uid={author}&size=50&offset=0").ConfigureAwait(false);
-            var post=Preview.List(feed,"list").Select(item=>item.At("post"))
-                .Where(p=>p.Str("uid")==author&&p.Str("game_id")==board&&!p.Yes("is_deleted")
-                    &&Preview.Relevant(p.Str("subject"))&&Regex.IsMatch(p.Str("subject"),"预告|直播兑换码"))
+            var posts=await OfficialPosts().ConfigureAwait(false);
+            var post=posts.Select(item=>item.At("post"))
+                .Where(p=>Preview.IsAnnouncement(p,author,board))
                 .OrderByDescending(p=>p.Num("created_at")).FirstOrDefault();
             var content=post.Str("structured_content");
-            if(string.IsNullOrWhiteSpace(content))return [];
-            var parts=Preview.Parse(content);
-            if(parts.ValueKind!=JsonValueKind.Array)throw new InvalidDataException();
-            foreach(var part in parts.EnumerateArray())
-                if(Preview.Activity(part.At("attributes").Str("link"),game) is string id)ids.Add(id);
+            if(!string.IsNullOrWhiteSpace(content))
+            {
+                var parts=Preview.Parse(content);
+                if(parts.ValueKind!=JsonValueKind.Array)throw new InvalidDataException();
+                foreach(var part in parts.EnumerateArray())
+                    if(Preview.Activity(part.At("attributes").Str("link"),game) is string id)ids.Add(id);
+            }
+            if(ids.Count==0)
+            {
+                return Preview.WithoutLiveLink(posts,game,board,author,now,retainEnds);
+            }
         }
-        if(ids.Count==0)return [];
         if(ids.Count>3)throw new InvalidDataException();
         string current="";
         JsonElement index=default;
@@ -72,7 +79,8 @@ internal sealed partial class GiftCodes
         }
         var live=index.At("live");
         if(start>now||live.Num("remain")>0)return [];
-        var end=Preview.Deadline(index.At("template"),start);
+        var end=Preview.Deadline(index.At("template"),start)
+            ??Preview.RecapDeadline(await OfficialPosts().ConfigureAwait(false),game,board,author,live.Str("title"),start,now);
         if(end.From>now||end.End<=now&&(!retainEnds||end.End<=now-HistoryAge))return [];
         string version=live.Str("code_ver");
         if(!Regex.IsMatch(version,@"\A[a-zA-Z0-9._-]{1,80}\z"))throw new InvalidDataException();
@@ -98,7 +106,7 @@ internal sealed partial class GiftCodes
                 if(release>=end.End?.ToUnixTimeSeconds())throw new InvalidDataException("兑换码发放时间晚于截止时间。");
                 if(release>now.ToUnixTimeSeconds())continue;
             }
-            if(seen.Add(code))result.Add(new(code,"米游社前瞻",end.End,Preview.Plain(row.Str("title")),end.DayOnly,dateOnly:end.DayOnly));
+            if(seen.Add(code))result.Add(new(code,"米游社前瞻",end.End,Preview.Reward(row.Str("title")),end.DayOnly,dateOnly:end.DayOnly));
         }
         return result;
     }
@@ -112,11 +120,16 @@ internal sealed partial class GiftCodes
         }
         internal static JsonElement.ArrayEnumerator List(JsonElement data,string name)=>
             data.At(name) is {ValueKind:JsonValueKind.Array} rows?rows.EnumerateArray():throw new InvalidDataException();
-        internal static bool Relevant(string text)=>text.Length<=256&&Regex.IsMatch(text,"前瞻|特别节目|直播兑换码")
+        internal static bool IsAnnouncement(JsonElement post,string author,string board)=>
+            post.Str("uid")==author&&post.Str("game_id")==board&&!post.Yes("is_deleted")&&post.Num("is_deleted") is null or 0
+            &&Matches(post.Str("subject"),board switch{"2"=>"hk4e","6"=>"hkrpg",_=>"nap"})
+            &&Regex.IsMatch(post.Str("subject"),"预告|直播兑换码");
+        internal static bool Relevant(string text,bool recap=false)=>text.Length<=256
+            &&(Regex.IsMatch(text,"前瞻|特别节目|直播兑换码")||recap&&text.Contains("情报总览"))
             &&!Regex.IsMatch(text,@"海外|国际服|测试服|体验服|先行服|内测|保密|global|beta",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
-        internal static bool Matches(string title,string game)
+        internal static bool Matches(string title,string game,bool recap=false)
         {
-            if(!Relevant(title))return false;
+            if(!Relevant(title,recap))return false;
             var named=Regex.Match(title,"原神|星穹铁道|星铁|崩铁|绝区零").Value;
             return named switch{"原神"=>game=="hk4e","星穹铁道" or "星铁" or "崩铁"=>game=="hkrpg","绝区零"=>game=="nap",_=>true};
         }
@@ -144,12 +157,98 @@ internal sealed partial class GiftCodes
             if(text.Length>2048)throw new InvalidDataException();
             return Regex.Replace(Regex.Replace(WebUtility.HtmlDecode(text),"<[^>]*>","",RegexOptions.NonBacktracking),@"\s+"," ").Trim();
         }
-        internal static Cutoff Deadline(JsonElement template,DateTimeOffset start)
+        internal static string Reward(string html)
+        {
+            if(html.Length>2048)throw new InvalidDataException();
+            return Plain(Regex.Replace(html,@"</p>\s*<p\b","、<p",RegexOptions.IgnoreCase|RegexOptions.NonBacktracking)).Replace('*','×');
+        }
+        internal static Cutoff? Deadline(JsonElement template,DateTimeOffset start)
         {
             if(template.ValueKind==JsonValueKind.String)template=Parse(template.GetString()!);
+            if(template.ValueKind!=JsonValueKind.Object||template.At("codeTipText").ValueKind
+                is not (JsonValueKind.String or JsonValueKind.Null or JsonValueKind.Undefined))throw new InvalidDataException();
             var tip=Plain(template.Str("codeTipText"));
+            if(tip.Length==0)return null;
             if(tip.Contains("兑换码")&&WrittenDeadline.TryRead(tip,start,out var end)&&end.End>start)return end;
             throw new InvalidDataException("未能核实前瞻兑换码有效期。");
+        }
+
+        // With a live link the recap supplies only the missing expiry. Never combine
+        // a code list from one program with a different program's activity ID.
+        private static string Version(string title)
+        {
+            var match=Regex.Match(title,@"(?<![0-9.])([0-9]{1,2}\.[0-9]{1,2})\s*(?:版本|前瞻)");
+            return match.Success&&!match.NextMatch().Success?match.Groups[1].Value:"";
+        }
+        internal static Cutoff RecapDeadline(JsonElement[] feed,string game,string board,string author,string title,
+            DateTimeOffset start,DateTimeOffset now)
+        {
+            var version=Version(title);
+            if(version=="")throw new InvalidDataException("未能核实前瞻场次。");
+            var ends=Recaps(feed,game,board,author,now,start,version).Select(r=>r.Deadline).Distinct().Take(2).ToArray();
+            if(ends.Length!=1||ends[0].End<=start)throw new InvalidDataException("未能核实前瞻兑换码有效期。");
+            return ends[0];
+        }
+        private sealed record Recap(string Version,Cutoff Deadline,string Title,string Body,int? Forum);
+        private static readonly Regex RailGroup=new(
+            @"本次前瞻特别节目兑换码(?:（星琼[*×]300）)?[：:][ \t]*\n(?<one>[a-zA-Z0-9]{12})\n(?<two>[a-zA-Z0-9]{12})\n(?<three>[a-zA-Z0-9]{12})\n[*]?兑换码将于",
+            RegexOptions.NonBacktracking,TimeSpan.FromMilliseconds(100));
+
+        internal static List<GiftCode> WithoutLiveLink(JsonElement[] posts,string game,string board,string author,
+            DateTimeOffset now,bool history)
+        {
+            var result=new List<GiftCode>();
+            foreach(var group in Recaps(posts,game,board,author,now).GroupBy(r=>r.Version))
+            {
+                var end=group.First().Deadline;
+                if(end.From>now||end.End<=now&&(!history||game!="hkrpg"||end.End<=now-HistoryAge))continue;
+                var codes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if(game=="hkrpg")
+                {
+                    // The official Star Rail summary publishes the three codes together.
+                    // The 300 jade total is not the reward for each individual code.
+                    foreach(var recap in group.Where(r=>r.Forum==53&&r.Title.Contains("前瞻节目速览")))
+                    {
+                        var match=RailGroup.Match(recap.Body);
+                        if(!match.Success||match.NextMatch().Success)continue;
+                        foreach(string name in new[]{"one","two","three"})codes.Add(match.Groups[name].Value);
+                    }
+                }
+                if(codes.Count==0&&end.End<=now)continue;
+                // Missing navigation during a confirmed active window is not a withdrawal.
+                if(codes.Count!=3||group.Any(r=>r.Deadline!=end))throw new InvalidDataException("未能核实前瞻场次。");
+                result.AddRange(codes.Select(code=>new GiftCode(code,"米游社前瞻",end.End,uncertain:end.DayOnly,dateOnly:end.DayOnly)));
+            }
+            return DistinctCodes(result,now,history);
+        }
+
+        private static IEnumerable<Recap> Recaps(JsonElement[] feed,string game,string board,string author,
+            DateTimeOffset now,DateTimeOffset? start=null,string? version=null)
+        {
+            // Bind missing deadlines to the broadcast day. Standalone Star Rail
+            // summaries also provide dated codes for the normal history window.
+            var earliest=(start?.AddDays(-1)??now-(game=="hkrpg"?HistoryAge:Retain)).ToUnixTimeSeconds();
+            var latest=Math.Min(now.ToUnixTimeSeconds(),start?.AddDays(1).ToUnixTimeSeconds()??long.MaxValue);
+            foreach(var item in feed)
+            {
+                var p=item.At("post");
+                var user=item.At("user");
+                var subject=p.Str("subject");
+                if(p.Str("uid")!=author||user.Str("uid")!=author||user.At("certification").Num("type")!=1
+                    ||!p.At("post_status").Yes("is_official")||p.Str("game_id")!=board||p.Num("is_deleted")!=0
+                    ||p.At("is_missing").ValueKind!=JsonValueKind.False||!Matches(subject,game,recap:true)
+                    ||subject.Contains("预告")||Announcements.Restricted.IsMatch(subject)
+                    ||!long.TryParse(p.Str("created_at"),out var posted)||posted<earliest||posted>latest)continue;
+                var postVersion=Version(subject);
+                if(postVersion==""||version!=null&&postVersion!=version)continue;
+                var rich=p.Str("structured_content");
+                if(rich.Length is 0 or >128*1024)continue;
+                var body=Announcements.Body(rich);
+                var anchor=start??DateTimeOffset.FromUnixTimeSeconds(posted).ToOffset(ChinaOffset);
+                if(!Announcements.Restricted.IsMatch(body)&&!body.Contains("私信")&&body.Contains("兑换码")
+                    &&WrittenDeadline.TryRead(body,anchor,out var end)&&end.End!=null)
+                    yield return new(postVersion,end,subject,body,p.Num("f_forum_id"));
+            }
         }
     }
 }

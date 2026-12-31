@@ -125,11 +125,13 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
         item.expires is null or >0&&item.expires is null or <=253402300799999&&
         (!item.dateOnly||item.uncertain&&ChinaMidnight(item.expires));
 
+    private static Item ToItem(GiftCode g)=>new(g.code,g.source,g.expires?.ToUnixTimeMilliseconds(),Feeds.Reward(g.reward),
+        g.uncertain||g.expires==null||g.dateOnly,g.dateOnly);
+
     private static Item[] Items(IEnumerable<GiftCode> list,string source)=>list.Select(g=>
     {
-        var item=new Item(g.code,source,g.expires?.ToUnixTimeMilliseconds(),Feeds.Reward(g.reward),
-            g.uncertain||g.expires==null||g.dateOnly,g.dateOnly);
-        if(g.source!=source||!Accept(item,source))throw new InvalidDataException();
+        var item=ToItem(g);
+        if(!Accept(item,source))throw new InvalidDataException();
         return item;
     }).Take(128).ToArray();
 
@@ -192,12 +194,35 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException){}
     }
 
-    // A later release may reuse an old code. A day-only listing must not extend a precise deadline on that same day.
-    private static int Priority(long? end,bool dayOnly,bool uncertain,long now,long? latestDay)
+    private static long ChinaDay(long end)=>(end+(long)ChinaOffset.TotalMilliseconds)/86_400_000;
+    private static bool Official(Item item)=>item.source is "米游社前瞻" or "米游社公告";
+
+    // Pick a deadline before filtering expired rows, both within one response and across sources.
+    // A stale mirror must not become the winner just because the verified deadline has passed.
+    private static (T value,string reward) Resolve<T>(IEnumerable<T> group,Func<T,Item> describe,long now)
     {
-        if(end==null)return 5;
-        if(end<=now)return dayOnly||latestDay-end>=86_400_000?4:2;
-        return dayOnly?3:uncertain?1:0;
+        var rows=group.Select(value=>(value,item:describe(value))).ToArray();
+        if(rows.Length==1)return (rows[0].value,rows[0].item.reward);
+        var latestDay=rows.Where(x=>x.item.dateOnly).Max(x=>x.item.expires);
+        // A confirmed later issue can reuse a code, but an uncertain mirror cannot extend it.
+        static int Trust(Item item)=>!item.uncertain?0:Official(item)?1:2;
+        var trustByDay=rows.Select(x=>x.item).Where(x=>!x.dateOnly&&x.expires!=null)
+            .GroupBy(x=>ChinaDay(x.expires!.Value)).ToDictionary(g=>g.Key,g=>g.Min(Trust));
+        int Priority(Item item)
+        {
+            if(item.expires is not long end)return 5;
+            if(!item.dateOnly&&trustByDay[ChinaDay(end)]<Trust(item))return 6;
+            if(end<=now)return item.dateOnly||latestDay-end>86_400_000?4:2;
+            return item.dateOnly?3:item.uncertain?1:0;
+        }
+        var best=rows.OrderBy(x=>Priority(x.item))
+            .ThenByDescending(x=>x.item.expires<=now?x.item.expires:null)
+            .ThenByDescending(x=>Official(x.item)).ThenByDescending(x=>x.item.expires).First();
+        // A code can be issued again for a different reward. Only supplement this issue.
+        string reward=best.item.reward;
+        if(reward=="")reward=rows.Select(x=>x.item).FirstOrDefault(x=>x.reward!=""&&
+            (x.expires==null||x.expires==best.item.expires))?.reward??"";
+        return (best.value,reward);
     }
     private static bool RecentEnd(Item item,long now)=>item.expires is long end&&end<=now&&now-end<HistoryAge.TotalMilliseconds;
     private static IEnumerable<Item> History(Snapshot snapshot,long now)=>
@@ -206,21 +231,30 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
     private static Snapshot Replace(Snapshot current,Snapshot? prior,long now)
     {
         if(prior==null)return current;
+        // A feed can drop the time (or the entire date) without withdrawing the code.
+        // Retain only a previously supplied cutoff for a row still present in this response.
+        var known=prior.Items.Concat(prior.History??[]).Where(x=>RecentEnd(x,now)||
+            x.expires>now&&prior.Updated<=now&&now-prior.Updated<Retain.TotalMilliseconds)
+            .ToLookup(x=>x.code,StringComparer.OrdinalIgnoreCase);
+        foreach(var (i,item) in current.Items.Index())
+        {
+            if(item.expires!=null&&!item.dateOnly)continue;
+            var priorEnd=known[item.code].FirstOrDefault(x=>item.expires is not long day?x.expires>now:
+                !x.dateOnly&&x.expires is long end&&(end==day||ChinaDay(end)==ChinaDay(day-1)));
+            if(priorEnd!=null)current.Items[i]=item with{expires=priorEnd.expires,dateOnly=priorEnd.dateOnly,uncertain=true};
+        }
         var dated=current.Items.Where(x=>x.expires!=null).Select(x=>x.code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var retained=History(prior,now).Where(x=>!dated.Contains(x.code)).OrderByDescending(x=>x.expires)
             .DistinctBy(x=>x.code,StringComparer.OrdinalIgnoreCase).Take(MaxHistory).ToArray();
         return retained.Length==0?current:current with{History=retained};
     }
 
-    // Duplicate rows can appear within one response too. Select the deadline before removing expired rows.
     private static List<GiftCode> DistinctCodes(IEnumerable<GiftCode> rows,DateTimeOffset now,bool retainEnds=false)
     {
         long ms=now.ToUnixTimeMilliseconds();
         var selected=rows.GroupBy(g=>g.code,StringComparer.OrdinalIgnoreCase).Select(group=>{
-            var day=group.Where(g=>g.dateOnly).Max(g=>g.expires?.ToUnixTimeMilliseconds());
-            var best=group.OrderBy(g=>Priority(g.expires?.ToUnixTimeMilliseconds(),g.dateOnly,g.uncertain,ms,day))
-                .ThenByDescending(g=>g.expires<=now?g.expires:null).ThenBy(g=>g.expires).First();
-            return best.reward!=""?best:best with{reward=group.FirstOrDefault(g=>g.reward!="")?.reward??""};
+            var (best,reward)=Resolve(group,ToItem,ms);
+            return best.reward==reward?best:best with{reward=reward};
         });
         // Keep explicit ends through the cross-source merge so an undated copy cannot revive a code.
         // Active rows always get first use of the bounded cache.
@@ -232,16 +266,12 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
     {
         // Keep a deadline with its own provenance and precision, including when the official row is undated.
         var distinct=rows.GroupBy(x=>x.code,StringComparer.OrdinalIgnoreCase).Select(group=>{
-            var day=group.Where(x=>x.dateOnly).Max(x=>x.expires);
-            var best=group.OrderBy(x=>Priority(x.expires,x.dateOnly,x.uncertain,now,day))
-                .ThenByDescending(x=>x.expires<=now?x.expires:null)
-                .ThenByDescending(x=>x.source is "米游社前瞻" or "米游社公告")
-                .ThenBy(x=>x.expires).First();
-            return best with{reward=best.reward!=""?best.reward:group.FirstOrDefault(x=>x.reward!="")?.reward??"",
+            var (best,reward)=Resolve(group,x=>x,now);
+            return best with{reward=reward,
                 uncertain=best.uncertain||best.expires==null||best.dateOnly};
         }).ToArray();
         return distinct.Where(x=>x.expires==null||x.expires>now).OrderBy(x=>x.expires??long.MaxValue)
-            .Concat(distinct.Where(x=>x.expires<=now).OrderByDescending(x=>x.expires).Take(MaxHistory)).ToArray();
+            .Concat(distinct.Where(x=>RecentEnd(x,now)).OrderByDescending(x=>x.expires).Take(MaxHistory)).ToArray();
     }
 
     // Re-evaluate both day boundaries and local retention even for a coalesced or cached request.
