@@ -3,15 +3,15 @@ let newsMotionTimer;
 // Remember only safe, navigable parents. A scan, import or confirmation must
 // never be replayed by returning from another dialog.
 const navChildren={
- account:['prefs','manage'],prefs:['demo','library','options','launcherPath','touchConsent','manage'],
- options:['dxHelp','warning','backgrounds','betterGiConsent','touchConsent','locate'],
+ account:['prefs','manage'],prefs:['demo','library','options','launcherPath','manage'],
+ options:['dxHelp','warning','backgrounds','betterGiConsent','zzzConsent','locate'],
  demo:['licenses'],manage:['roles','logout']
 };
 const navOrigins=new Map();
 function navEscapePanel(trusted){
  const source=panel,origin=navOrigins.get(source);
- const back=source==='touchConsent'?touchReturnPanel():origin?.parent??
-  ({dxHelp:'options',warning:'options',betterGiConsent:'options',backgrounds:'options',licenses:'demo',logout:'manage'})[source];
+ const back=origin?.parent??
+  ({dxHelp:'options',warning:'options',betterGiConsent:'options',zzzConsent:'options',backgrounds:'options',licenses:'demo',logout:'manage'})[source];
  if(!back){hide();return}
  if(source==='backgrounds')window.lacrPublic?.leaveGallery();
  act(back,trusted);
@@ -48,7 +48,7 @@ function dispatchAction(action,trusted,pointer,restore){
  }
  const [a,v]=action.split(':'),s=state,g=s.g;
  if(a==='pick'&&(panel||!ids.includes(v)))return;
- if(window.lacrGifts?.action(a,v,trusted)||window.lacrShots?.action(a,v,trusted)||touchAction(a,trusted)||window.lacrDesktop?.command(a)||window.lacrGames?.action(a,v,trusted))return;
+ if(window.lacrGifts?.action(a,v,trusted)||window.lacrShots?.action(a,v,trusted)||window.lacrDesktop?.command(a)||window.lacrGames?.action(a,v,trusted))return;
  if(['import','export'].includes(a)){s.format=0;s.backupAll=false;return show(a)}
  if(a==='roles'||a==='phoneOk'){s.chosen=new Set(s.logged?s.linked:roles.map(r=>r.g));return show('roles')}
  if(a==='options')s.pathOpen=false;
@@ -101,7 +101,7 @@ function dispatchAction(action,trusted,pointer,restore){
   case 'remember':s.lastGame=!s.lastGame;refresh();break;
   case 'mask':s.masked=!s.masked;refresh();break;
   case 'setup':flip(s.setup,v);refresh();break;
-  case 'add':s.available=new Set(s.setup);s.fps.clear();s.mobile.clear();s.update.clear();s.running.clear();s.pending.clear();changePage('home',[...s.available][0]);notify('已在预览中添加 '+s.available.size+' 款正式服游戏');break;
+  case 'add':s.available=new Set(s.setup);s.fps.clear();s.update.clear();s.running.clear();s.pending.clear();changePage('home',[...s.available][0]);notify('已在预览中添加 '+s.available.size+' 款正式服游戏');break;
   case 'located':s.available.add(g);hide();render();notify('示例目录已关联');break;
   case 'associated':s.launcher=true;hide();render();notify('已模拟关联官方启动器');break;
   case 'handoff':hide();notify('已模拟打开《'+games[g].name+'》官方启动器');break;
@@ -110,7 +110,7 @@ function dispatchAction(action,trusted,pointer,restore){
   case 'stopped':s.running.delete(g);hide();render();break;
   case 'tool':case 'launcher':case 'syncFail':s[a]=!s[a];refresh();break;
   case 'dx12':if(games[g].dx12){flip(s.dx12,g);refresh()}break;
-  case 'mobile':case 'fps':
+  case 'fps':
     if(!games[g][a]||!s.tool)return;
     if(!s[a].has(g)&&!s.accepted){scenario=a;show('warning');return}
     flip(s[a],g);refresh();break;
@@ -164,8 +164,7 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-do]');
  if(!b){
    if(e.target.classList.contains('veil')&&panel!=='end'&&!navExporting()){
-     if(panel==='touchConsent')show(touchReturnPanel());
-     else if(panel==='locate')navEscapePanel(e.isTrusted);
+     if(panel==='locate'||panel==='zzzConsent')navEscapePanel(e.isTrusted);
      else hide()
    }
    return

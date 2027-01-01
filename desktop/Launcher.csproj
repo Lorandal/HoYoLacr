@@ -41,7 +41,8 @@
     <EmbeddedResource Include="ledger.js" LogicalName="ui/ledger.js"/>
     <EmbeddedResource Include="public.js" LogicalName="ui/public.js"/>
     <EmbeddedResource Include="production.js" LogicalName="ui/production.js"/>
-    <EmbeddedResource Include="Components/unlockfps_nc_signed.exe;Components/PetitPlanetFPSUnlocker.exe;Components/*.LICENSE.txt;Components/TouchUILaunch-v0.7.1-win-x64-standard.zip" LogicalName="tools.%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="Components/unlockfps_nc_signed.exe;Components/PetitPlanetFPSUnlocker.exe" LogicalName="tools.%(Filename)%(Extension)"/>
+    <EmbeddedResource Include="Components/hk4e.LICENSE.txt;Components/hyg.LICENSE.txt;Components/Inter.LICENSE.txt;Components/MiSans.LICENSE.txt;Components/QRCoder.LICENSE.txt;Components/WebView2.LICENSE.txt" LogicalName="tools.%(Filename)%(Extension)"/>
     <EmbeddedResource Include="Launcher.ico" LogicalName="app.icon"/>
     <EmbeddedResource Include="update.js" LogicalName="ui/update.js"/>
     <EmbeddedResource Include="ArtworkCore.zip" LogicalName="app.artwork"/>

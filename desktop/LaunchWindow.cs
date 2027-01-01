@@ -47,7 +47,6 @@ internal sealed partial class LaunchWindow : Window
         InitializeBetterGi(root);
         games = new GameService(new RegisteredInstallations(root), new WindowsProgramStarter(),
             graphics: new StarRailSettings(new StarRailRegistry()), frameRoot: root, focusWindow: GameProcesses.TryFocus);
-        games.PlanetResult += result => Reply(new{type="planetCompanion",result});
         runningCheck.Tick += (_, _) => { if (!nativeBusy) ExecuteGameCommand("poll"); };
         Activated += (_, _) =>
         {
@@ -308,12 +307,6 @@ internal sealed partial class LaunchWindow : Window
                     session?.QrCommand(message[3..]);
                     if(message=="qr:cancel")community.CancelLogin();
                     break;
-                case "licenses":
-                    string text;
-                    try { text = TouchTool.Licenses(); }
-                    catch (Exception ex) when (InstallPolicy.SafeFailure(ex)) { text = "触屏组件许可读取失败。\n"; }
-                    view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "licenses", text }));
-                    break;
                 case "drag":
                     WindowBounds.MoveFromMouse(this);
                     break;
@@ -330,6 +323,8 @@ internal sealed partial class LaunchWindow : Window
                     if (Community.Allowed(message)){ExecuteCommunity(message);break;}
                     if (message.StartsWith("ledger:",StringComparison.Ordinal)||message.StartsWith("wishImport:",StringComparison.Ordinal)){ExecuteLedger(message);break;}
                     if (HandlePublic(message)) break;
+                    if (message.StartsWith("zzzLink:", StringComparison.Ordinal))
+                    { HandleZzzLink(message); break; }
                     if (HandleBetterGi(message)) break;
                     if (GameService.Allowed(message)) ExecuteGameCommand(message);
                     break;
@@ -566,20 +561,6 @@ internal sealed partial class LaunchWindow : Window
         checkingProcesses = command is "poll" or "probe";
         try
         {
-            if (command == "touch:confirm")
-            {
-                const string consent = """
-                    panel==='touchConsent' && !state.touchEnabled &&
-                    !!layer.querySelector('[role="alertdialog"] .riskRead[aria-checked="true"]') &&
-                    !!layer.querySelector('[data-do="riskConfirm"]:disabled')
-                    """;
-                if (await core.ExecuteScriptAsync(consent) != "true")
-                {
-                    if (!closed) core.PostWebMessageAsJson("{\"type\":\"touchDenied\"}");
-                    return;
-                }
-            }
-            if (closed || failed) return;
             string? folder = null;
             if (command.StartsWith("chooseFolder:", StringComparison.Ordinal) &&
                 GameService.FolderTarget(command) is { } game)
@@ -631,6 +612,7 @@ internal sealed partial class LaunchWindow : Window
         if (!e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var address)
             || address.Scheme != "https" || !address.IsDefaultPort || address.UserInfo.Length != 0
             || (e.Uri != "https://launcher.mihoyo.com/" && e.Uri != "https://www.lelaer.com/uigf.php" &&
+                e.Uri != "https://www.bettergi.com/" && !ZzzLink.ReleasePage(e.Uri) &&
                 e.Uri != "https://act.mihoyo.com/zzz/event/gacha-record/index.html?game_biz=nap_cn&mhy_auth_required=1&mhy_presentation_style=fullscreen&utm_source=media&utm_medium=mys&utm_campaign=icon" &&
                 address.Host is not ("www.miyoushe.com" or "uigf.org") &&
                 !PublicContent.HonkaiLink(e.Uri) && !PublicContent.BannerLink(e.Uri))) return;

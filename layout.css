@@ -338,7 +338,7 @@ img{display:block}h1,h2,h3,p{margin:0}h1,h2,h3,b,strong{font-weight:520}h1{font-
 .fpsMarks{display:flex;align-items:center;justify-content:space-between;position:relative;height:30px;font-size:13px;color:var(--muted);font-weight:440}
 .fpsStop{position:absolute;left:calc(var(--thumb)/2 + (100% - var(--thumb))*3/7);width:52px;height:30px;margin-left:-26px;border-radius:10px;background:#eaf0ff;color:#3153cf;font-weight:550}
 .fpsStop:hover:enabled{background:#dce5ff}
-.fpsWarning{color:var(--risk-text)}
+.fpsWarning{color:#bd2134}
 .fpsControl .fpsWarning:not([hidden]){grid-column:1/-1;display:flex;gap:var(--inline-gap);align-items:flex-start;font-size:14px;line-height:1.5;font-weight:430}
 .fpsWarning svg{margin-top:2px}
 .panelFoot{margin-top:auto;padding:8px 4px 4px}
@@ -352,11 +352,11 @@ img{display:block}h1,h2,h3,p{margin:0}h1,h2,h3,b,strong{font-weight:520}h1{font-
 .modal{text-align:center;padding:var(--dialog-pad);background:#fffffff2;backdrop-filter:blur(42px);overflow:hidden}
 .modalIcon{display:grid;place-items:center;width:58px;height:58px;background:#e8eeff;color:var(--blue);margin:2px auto 15px;border-radius:19px}
 .modal h2{font-size:22px}
-.modal:not(.riskModal)>:is(h2,p),.modal .qrHint{width:fit-content;max-width:100%;margin-inline:auto;text-align:start;overflow-wrap:anywhere}
+.modal>:is(h2,p),.modal .qrHint{width:fit-content;max-width:100%;margin-inline:auto;text-align:start;overflow-wrap:anywhere}
 .modal .ledgerInfo{display:block;text-align:start}
 .modal .file,.modal .historySummary,.modal .nativePath,.modal .betterGiPath,.updateNotes,.updateMessage,.sectionNote,.warn,.explainer p{overflow-wrap:anywhere;text-align:start}
-.dialog>.modal:not(.riskModal,.qrModal,.passportCard){max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.dialog>.modal:not(.riskModal,.qrModal,.passportCard)>*{flex:none}
+.dialog>.modal:not(.qrModal,.passportCard){max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.dialog>.modal:not(.qrModal,.passportCard)>*{flex:none}
 .modal p{margin-top:10px;line-height:1.7;font-size:15px;color:#566079;white-space:normal;overflow-wrap:anywhere}
 .historyStatus,.historySummary{margin-bottom:12px}
 .historyStatus b,.historyStatus span{display:block}
@@ -600,6 +600,9 @@ h1.gameHeading{display:flex;align-items:center;white-space:pre;font-size:clamp(2
 .pathDetail>div:first-child{font-weight:380;color:#404b62;overflow-wrap:anywhere}
 .pathDetail>div:last-child,.mergeList>div{display:flex;align-items:center;justify-content:space-between}
 .pathDetail button{height:36px}
+.pathDetail.zzzDetail{padding-inline:var(--pad);border:0}
+.zzzDetail a,.betterGiSite{display:inline-flex;gap:var(--inline-gap);align-items:center;min-height:36px;text-decoration:none}
+.modal .zzzPath{max-height:16vh;margin-bottom:12px;overflow:auto;user-select:text}
 .mergeList{background:#eef1f8;border-radius:18px;padding:10px 18px;margin:20px auto 14px}
 .mergeList>div{min-height:35px;color:#5e6980}
 .mergeList b{font-weight:450;color:var(--ink)}
@@ -1024,49 +1027,19 @@ h1.gameHeading{display:flex;align-items:center;white-space:pre;font-size:clamp(2
 .buildText{font-size:14px;color:var(--muted)}
 .dialog:has(.buildTitle),.dialog:has(.buildTitle) .modal{width:min(500px,85vw)}
 
-:root{--risk:#ce2b3c;--risk-text:#bd2134;--risk-pale:#ffebed}
-.row[data-do=injection]>svg{color:var(--risk)}
-[data-do=injection] .rText{color:var(--risk-text);font-weight:510}
-[data-do=injection] .switch{background:#efacb3}
-[data-do=injection][aria-checked=true] .switch{background:var(--risk)}
-[data-do=injection]:hover:not(:disabled){background:#fff6f6}
-.permissionLock{display:flex;align-items:center}
-.permissionLock .textBtn{display:inline-flex;gap:1px;margin-left:10px;font-weight:400;vertical-align:baseline}
-.permissionLock .textBtn svg{align-self:center}
-.dialog:has(.riskModal){width:min(500px,88vw)}
-.dialog[role=alertdialog]>.riskModal{width:100%;max-height:calc(100dvh - 32px);text-align:left;justify-content:flex-start;gap:16px;padding:26px 28px;overflow:auto;overscroll-behavior:contain;background:#fff}
-.riskHeading{display:flex;align-items:center;gap:14px}
-.riskHeading .modalIcon{margin:0;color:var(--risk);background:var(--risk-pale);height:54px;width:54px;border-radius:17px}
-.riskHeading strong{display:block;color:var(--risk-text);font-size:15px;margin-top:3px}
-.riskBody{display:grid;gap:8px}
-.riskBody p{font-size:15px;line-height:1.6;margin:0;color:#49546b}
-.riskBody h3{font-size:16px;margin-top:4px}
-.riskRead{align-self:stretch;justify-content:flex-start;font-size:15px;min-height:34px;gap:10px;white-space:normal;text-align:left;font-weight:450}
-.riskRead .box{flex:none;color:transparent;transition:background-color .16s,border-color .16s,color .16s}
-.riskRead:hover .box{border-color:var(--risk)}
-.riskRead[aria-checked=true] .box,.riskModal .primary{background:var(--risk);color:white;border-color:var(--risk)}
-.riskModal .primary:hover:not(:disabled){background:#b51f32}
-.riskModal .primary:disabled{background:#f5d2d7;color:#8b3a46;opacity:1}
-.riskModal .pair{width:100%}
-.riskModal :focus-visible,[data-do=injection]:focus-visible{outline-color:var(--risk)}
-@media(max-height:580px){
- .dialog[role=alertdialog]>.riskModal{gap:12px;padding:21px 24px}
- .riskBody p{font-size:14px;line-height:1.54}
-}
-
 /* Keep native scrolling and hit testing. Only the visible thumb is narrow. */
 @property --lacr-scroll-ink{syntax:"<color>";inherits:true;initial-value:transparent}
-#surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser,.riskModal){
+#surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser){
  scrollbar-width:auto;scrollbar-color:auto
 }
 @media(forced-colors:none){
- #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser,.riskModal){
+ #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser){
   --lacr-scroll-ink:transparent
  }
- #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser,.riskModal):hover{
+ #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser):hover{
   --lacr-scroll-ink:rgb(51 65 91 / 20%)
  }
- #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser,.riskModal):is(.scrollingNow,:focus-visible,:has(:focus-visible)){
+ #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser):is(.scrollingNow,:focus-visible,:has(:focus-visible)){
   --lacr-scroll-ink:rgb(51 65 91 / 42%)
  }
  #surface ::-webkit-scrollbar{width:11px;height:11px;background:transparent}
@@ -1081,7 +1054,7 @@ h1.gameHeading{display:flex;align-items:center;white-space:pre;font-size:clamp(2
  #surface ::-webkit-scrollbar-thumb:hover{border-width:2px;background-color:rgb(51 65 91 / 53%)}
  #surface ::-webkit-scrollbar-thumb:active{border-width:2px;background-color:rgb(51 65 91 / 70%)}
  @media(prefers-reduced-motion:no-preference){
-  #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser,.riskModal){
+  #surface :is(.dailyPage,.dataPage,.signPage,.eventsPage,.timeline,.tableRows,.plot,.roleList,.checkRows,.drawerScroll,.chooser){
    transition:--lacr-scroll-ink .18s ease-out
   }
   #surface .scrollingNow{transition-duration:.07s}

@@ -63,78 +63,15 @@ function editFps(e){
 }
 for(const type of ['input','change','keydown','click','focusout'])layer.addEventListener(type,editFps);
 const dim=(label,desc,actions='',symbol='info')=>`<div class="modal"><div class="modalIcon">${icon(symbol,28)}</div><h2>${label}</h2><p>${desc}</p>${actions||button('dismiss','知道了','primary full')}</div>`;
-function touchPermission(disabled=false){
- return toggle('injection','允许触屏组件注入 DLL',state.touchEnabled,
-   state.touchEnabled?'关闭后清除各游戏的触屏设置，保留帧率和联启设置。':'有封号风险。授权后还需为每款游戏单独开启。',disabled,'warning')
-}
-function touchOption(g,disabled=false){
- if(!games[g].touch)return '';
- if(!state.touchEnabled)return '<div class="row detail permissionLock"><span class="rText">移动端按钮<small>'+(g==='hyg'?'需先启用 DLL 注入':'需先允许注入 DLL')+
-   button('touchPrefs','查看风险并授权'+icon('right',14),'textBtn',disabled?'disabled':'')+'</small></span>'+
-   button('touch','<span class="switch"></span>','switchRow','role="switch" aria-label="移动端按钮" aria-checked="false" disabled')+'</div>';
- const source=g==='hk4e'&&state.fps.has(g)?'由帧率组件提供，':'使用 TouchUILaunch，';
- const note=g==='hyg'?'使用触屏组件（TouchUILaunch）有封号风险，也可能导致掉线或视角晃动。':source+'有封号风险。';
- const busy=disabled&&!state.touch.has(g)&&(state.running.has(g)||state.pending.has(g));
- return toggle('touch','移动端按钮',state.touch.has(g),busy?'退出游戏后可开启。':note,disabled)
-}
-let touchSourceGame='';
-function touchReturnPanel(){return touchSourceGame===state.g?'options':'prefs'}
-function touchConsent(){
- return `<div class="modal riskModal">
-   <div class="riskHeading"><span class="modalIcon">${icon('warning',29)}</span><div><h2>允许触屏组件注入 DLL？</h2><strong>可能导致账号受限或封禁</strong></div></div>
-   <div class="riskBody" id="riskBody">
-    <p>TouchUILaunch 0.7.1 没有 Windows 数字签名。向游戏注入 DLL 可能违反游戏协议，也可能导致游戏崩溃或进度丢失。</p>
-    <p>仅限原神、星穹铁道、绝区零和星布谷地国服正式服。授权后需在各游戏的「启动设置」中开启「移动端按钮」。若同时开启帧率调整，原神的触屏功能将由帧率组件提供。</p>
-    <h3>免责声明</h3>
-    <p>HOYO LACR+ 是非官方工具，无法保证账号安全或版本兼容。请先核对游戏规则，自行决定是否使用并承担风险。</p>
-   </div>
-   ${button('riskRead','<span class="box">'+icon('check',16)+'</span>我已阅读免责声明并理解以上风险','riskRead','role="checkbox" aria-checked="false"')}
-    ${pair(touchReturnPanel(),'取消','riskConfirm','确认启用',true)}
-  </div>`
-}
-function touchAction(a,trusted){
- if(!['touchPrefs','injection','riskRead','riskConfirm','touch'].includes(a))return false;
- if(window.lacrDesktop&&!trusted&&!window.lacrDesktop.inspect)return true;
- const s=state,g=s.g;
- let request;
- if(a==='touchPrefs'){
-   if(panel!=='options'||!games[g].touch||s.touchEnabled||layer.querySelector('[data-do=touchPrefs]')?.disabled!==false)return true;
-   touchSourceGame=g;show('touchConsent');return true
- }else if(a==='injection'){
-   if(panel!=='prefs'||layer.querySelector('[data-do=injection]')?.disabled!==false)return true;
-   if(!s.touchEnabled){touchSourceGame='';show('touchConsent');return true}
-   request='disable'
- }else if(a==='touch'){
-   if(panel!=='options'||!games[g].touch||!s.touchEnabled||layer.querySelector('[data-do=touch]')?.disabled!==false)return true;
-   request=g+(s.touch.has(g)?':off':':on')
- }else{
-   if(panel!=='touchConsent'||s.touchEnabled)return true;
-   const check=layer.querySelector('[data-do=riskRead]'),confirm=layer.querySelector('[data-do=riskConfirm]');
-   if(!check||!confirm)return true;
-   if(a==='riskRead'){
-     const checked=check.ariaChecked!=='true';
-     check.ariaChecked=String(checked);confirm.disabled=!checked;return true
-   }
-   if(check.ariaChecked!=='true'||confirm.disabled)return true;
-   request='confirm'
- }
- if(window.lacrGames){window.lacrGames.touch(request);return true}
- if(a==='touch')flip(s.touch,g);
- else {s.touchEnabled=request==='confirm';s.touch.clear()}
- if(panel==='touchConsent')show(touchReturnPanel());
- refresh();return true
-}
 function options(){
- const s=state,g=s.g,G=games[g],can=G.fps||G.mobile||G.dx12;
+ const s=state,g=s.g,G=games[g],can=G.fps||G.dx12;
  const location=s.available.has(g)?
    button('pathInfo',icon('folder',21)+'<span class="rText">游戏位置</span><span class="rVal">已关联'+icon(s.pathOpen?'up':'down',16)+'</span>','row',`aria-expanded="${!!s.pathOpen}"`)+
    (s.pathOpen?`<div class="pathDetail"><div>${folders[g]} / ${G.exe}</div><div><span>正式服 · 直接启动</span>${button('locate','修改位置','textBtn')}</div></div>`:''):
    row('locate','游戏位置','未定位','folder');
  const enhanced=can?group('启动增强',
    (G.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'首次启动会编译着色器。如果游戏出现异常，请关闭此项并重启游戏。'):'')+
-   (G.fps?fpsOptions(g,s.fps.has(g)&&s.tool,'',!s.tool||s.pending.has(g)):'')+
-   touchOption(g,!s.tool)+
-   (G.mobile?toggle('mobile','移动端按钮',s.mobile.has(g)&&s.tool,'',!s.tool):'')):'';
+   (G.fps?fpsOptions(g,s.fps.has(g)&&s.tool,'',!s.tool||s.pending.has(g)):'')):'';
  return title('启动设置')+`<div class="introRow">${gameImg(g)}<div><b>${G.name}</b><small>正式服${versions[g]?'　'+versions[g]:''}</small></div></div>`+
  enhanced+
  (can&&!s.tool&&!G.dx12?`<p class="warn">增强组件不可用，仍可按默认设置启动。</p>`:'')+
@@ -155,7 +92,7 @@ function library(first){
 function prefs(){
  const s=state;
  return title('设置')+group('常规',toggle('remember','记住上次选择的游戏',s.lastGame)+toggle('toggleNews','显示游戏资讯',s.newsOn)+toggle('mask','隐藏部分 UID',s.masked))+
- group('游戏',row('library','全部游戏',s.available.size+' 款已添加','grid')+row('options','启动设置',games[s.g].short,'tune')+touchPermission()+row('launcherPath','官方启动器',s.launcher?'已关联':'未关联','out'))+
+ group('游戏',row('library','全部游戏',s.available.size+' 款已添加','grid')+row('options','启动设置',games[s.g].short,'tune')+row('launcherPath','官方启动器',s.launcher?'已关联':'未关联','out'))+
  group('账号与预览',row(connected()?'manage':'login','米哈游账号',s.expired?'登录已失效':s.logged?'已登录':'未登录','user')+row('demo','设计预览','','eye'))
 }
 function account(){
@@ -233,7 +170,6 @@ function contents(type){
  if(desktop!=null)return desktop;
  const s=state,g=s.g,G=games[g],f=formatsFor(s.record)[s.format||0];
  switch(type){
- case 'touchConsent':return touchConsent();
  case 'options':return options();
  case 'math':return mathPanel();
  case 'prefs':return prefs();
@@ -292,8 +228,9 @@ function show(type){
  if(before&&before!==type&&navOrigins.get(before)?.parent===type)motion.panelOut(type);
  panel=type;
  const shape=type==='demo'&&window.lacrDesktop?'dialog':['options','backgrounds','prefs','library','demo','import','export','manage','roles','forums','math','allPulls','licenses','gifts'].includes(type)?'drawer':type==='account'?'popover':['uids','recordChooser','eventChooser','shotChooser','chooseScope'].includes(type)?'chooser':type==='first'?'first':type==='end'?'splashShell':'dialog';
- layer.innerHTML=`<div class="veil ${shape}Veil"><section class="${shape}" role="${type==='touchConsent'?'alertdialog':'dialog'}" ${type==='touchConsent'?'aria-describedby="riskBody"':''} aria-modal="true" aria-label="${({options:'启动设置',backgrounds:'背景选择',betterGiConsent:'联启 BetterGI',warning:'启用 '+fpsTarget(state.g)+' 帧',touchConsent:'触屏组件注入 DLL 的风险和免责声明',prefs:'设置',account:'米哈游账号与工具',manage:'米哈游账号',math:'统计说明',login:'扫码登录',scanned:'手机确认',roles:'选择游戏角色',forums:'选择社区版块',recordChooser:'选择游戏',eventChooser:'选择游戏',shotChooser:'选择游戏',shotPreview:'截图预览',chooseScope:'活动类型',demo:window.lacrDesktop?'关于启动器':'设计预览',library:'全部游戏',first:'首次启动',uids:'选择 UID',import:'导入记录',importPreview:'确认记录',historyUpdate:'更新记录',historyProblem:'更新提示',export:'导出记录',allPulls:'逐抽记录',gifts:'国服兑换码',licenses:'开源许可'})[type]||'提示'}">${contents(type)}</section></div>`;
+ layer.innerHTML=`<div class="veil ${shape}Veil"><section class="${shape}" role="dialog" aria-modal="true" aria-label="${({options:'启动设置',backgrounds:'背景选择',betterGiConsent:'联启 BetterGI',warning:window.lacrGames?.warningTitle||'启用第三方组件',prefs:'设置',account:'米哈游账号与工具',manage:'米哈游账号',math:'统计说明',login:'扫码登录',scanned:'手机确认',roles:'选择游戏角色',forums:'选择社区版块',recordChooser:'选择游戏',eventChooser:'选择游戏',shotChooser:'选择游戏',shotPreview:'截图预览',chooseScope:'活动类型',demo:window.lacrDesktop?'关于启动器':'设计预览',library:'全部游戏',first:'首次启动',uids:'选择 UID',import:'导入记录',importPreview:'确认记录',historyUpdate:'更新记录',historyProblem:'更新提示',export:'导出记录',allPulls:'逐抽记录',gifts:'国服兑换码',licenses:'开源许可'})[type]||'提示'}">${contents(type)}</section></div>`;
  const el=layer.querySelector('section');
+ if(type==='zzzConsent')el.setAttribute('aria-label',el.querySelector('h2').textContent);
  if(shape==='drawer'){
    const head=el.querySelector(':scope>.panelTop'),foot=el.querySelector(':scope>.panelFoot');
    const body=document.createElement('div');body.className='drawerScroll';
@@ -302,10 +239,7 @@ function show(type){
  }
  if(type==='prefs'||type==='account')window.lacrUpdate?.mount(type,el,before);
  $('.window').inert=true;el.tabIndex=-1;el.focus({preventScroll:true});motion.panelIn(el,before);window.lacrMedia?.sync();window.mys?.onPage();
- if(before==='touchConsent'&&type===touchReturnPanel()){
-   const control=type==='prefs'?'injection':state.touchEnabled?'touch':'touchPrefs';
-   el.querySelector('[data-do='+control+']:enabled')?.focus()
- }else if(type==='options'&&before&&before!==type){
+ if(type==='options'&&before&&before!==type){
    const origin=navOrigins.get(before);
    if(origin?.parent===type){
      el.querySelector('.drawerScroll').scrollTop=origin.top;

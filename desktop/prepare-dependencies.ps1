@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-Verify the three pinned desktop components. Use -Download to fetch missing files.
+Verify the two pinned frame-rate components. Use -Download to fetch missing files.
 .DESCRIPTION
 No arguments is equivalent to -VerifyOnly. No component is unpacked or run.
 For manual placement, licenses and source links see ../THIRD-PARTY.md.
@@ -27,12 +27,6 @@ $artifacts = @(
         Release = 'AizawaHikaru233/PetitPlanet_fps_unlock/releases/download/v1.2.1'
         Size = 1041793
         SHA256 = '1643f825fb5983501d36cea752b5574710bf5c1e7e41150d71fcdb4fff78271c'
-    }
-    @{
-        Name = 'TouchUILaunch-v0.7.1-win-x64-standard.zip'
-        Release = 'Jerry12228/TouchUILaunch/releases/download/0.7.1'
-        Size = 793587
-        SHA256 = '32aedf6368322dc38aea13063669e0bd31e15151f717caac4e2289cef7162bc3'
     }
 )
 

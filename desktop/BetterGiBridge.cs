@@ -90,8 +90,8 @@ internal sealed partial class LaunchWindow
         }
         if (!command.EndsWith(":bgi", StringComparison.Ordinal)) return false;
         string raw = command[..^4];
-        if (raw.Split(':') is not (["play","hk4e"] or ["play","hk4e","touch"] or
-            ["play","hk4e","fps" or "both" or "fpsNoHdr" or "bothNoHdr", ..]) ||
+        if (raw.Split(':') is not (["play","hk4e"] or ["play","hk4e","fps" or "fpsNoHdr", ..] or
+            ["play","hk4e","fpsMobile" or "fpsMobileNoHdr", _]) ||
             !GameService.Allowed(raw) || betterGiChoice is not { Enabled: true } choice ||
             betterGiBusy || nativeBusy && (!checkingProcesses || deferredAction != null) || !games.CanLinkBetterGi)
         {
@@ -244,7 +244,7 @@ internal sealed partial class LaunchWindow
                 // A rejected duplicate is not a new launch. Keep a previously
                 // accepted launch intact, including its pending delay.
                 if (root.GetProperty("key").GetString() != "hk4e" ||
-                    root.GetProperty("result").GetString() is not ("started" or "toolStarting" or "touchStarting")) return;
+                    root.GetProperty("result").GetString() is not ("started" or "toolStarting")) return;
                 if (link != null && (link.Command != command || link.Revision != betterGiRevision)) return;
                 CancelBetterGi();
                 if (link == null || Environment.TickCount64 >= link.Deadline || link.Choice != betterGiChoice) return;

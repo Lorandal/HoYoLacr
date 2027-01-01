@@ -20,8 +20,8 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
 
     internal static FrameTool? For(LaunchOptions options) => (options.Game.Key, options.Mode) switch
     {
-        ("hk4e", Mode.Fps or Mode.Both) => Genshin,
-        ("hyg", Mode.Fps or Mode.TouchFps) => Planet,
+        ("hk4e", Mode.Fps) => Genshin,
+        ("hyg", Mode.Fps) when !options.MobileUi => Planet,
         _ => null
     };
 
@@ -33,18 +33,16 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
             throw new InvalidDataException();
         if (this == Genshin)
         {
-            // v3.6.1 has a dedicated option. Do not pass the legacy command at the same time.
             return JsonSerializer.SerializeToUtf8Bytes(new
             {
                 GamePath = path, FPSTarget = options.FpsTarget, AutoStart = true, AutoClose = true,
                 StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = "",
-                UseMobileUI = options.Mode == Mode.Both, UseHDR = options.KeepHdr
+                UseMobileUI = options.MobileUi, UseHDR = options.KeepHdr
             });
         }
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
-            // In a combined launch the game is already running. Never ask both programs to start it.
-            GamePath = path, FPSTarget = options.FpsTarget, AutoStart = options.Mode != Mode.TouchFps, AutoClose = true,
+            GamePath = path, FPSTarget = options.FpsTarget, AutoStart = true, AutoClose = true,
             StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = ""
         });
     }
@@ -63,7 +61,7 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
         return request;
     }
 
-    internal bool Conflict(bool gameAlreadyStarted = false)
+    internal bool Conflict()
     {
         static bool Exists(string image)
         {
@@ -73,7 +71,7 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
         }
         return Key == "hk4e"
             ? Exists("YuanShen") || Exists("GenshinImpact") || Exists("unlockfps_nc") || Exists("unlockfps_nc_signed")
-            : (!gameAlreadyStarted && Exists("PetitPlanet")) || Exists("PetitPlanetFPSUnlocker");
+            : Exists("PetitPlanet") || Exists("PetitPlanetFPSUnlocker");
     }
 
     internal static string Licenses() =>

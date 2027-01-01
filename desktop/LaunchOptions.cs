@@ -1,15 +1,13 @@
 using System.Globalization;
-using System.IO;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 
 namespace Lacr;
 
-[Flags]
-internal enum Mode { Normal = 0, Fps = 1, Mobile = 2, Both = Fps | Mobile, DirectX12 = 4, Touch = 8, TouchDx12 = Touch | DirectX12, TouchFps = Touch | Fps }
+internal enum Mode { Normal = 0, Fps = 1, DirectX12 = 4 }
 
-internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool AlternateTouch=false, bool KeepHdr=true, int FpsTarget=120)
+internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool KeepHdr=true, int FpsTarget=120, bool MobileUi=false)
 {
     internal static bool ValidTarget(string game, int target) => game switch
     {
@@ -26,19 +24,14 @@ internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool Alte
         LaunchOptions? options = (game.Key, parts[2]) switch
         {
             ("hk4e" or "hkrpg" or "hyg", "fps") => new(game, Mode.Fps),
-            ("hk4e" or "hkrpg", "mobile") => new(game, Mode.Mobile),
-            ("hk4e" or "hkrpg", "both") => new(game, Mode.Both),
             ("hk4e", "fpsNoHdr") => new(game, Mode.Fps, KeepHdr:false),
-            ("hk4e", "bothNoHdr") => new(game, Mode.Both, KeepHdr:false),
-            ("hk4e", "mobileAlt") => new(game, Mode.Mobile, true),
+            ("hk4e", "fpsMobile" or "fpsMobileNoHdr") when parts.Length == 4 =>
+                new(game, Mode.Fps, KeepHdr:parts[2]=="fpsMobile", MobileUi:true),
             ("nap", "dx12") => new(game, Mode.DirectX12),
-            ("hk4e" or "hkrpg" or "nap" or "hyg", "touch") => new(game, Mode.Touch),
-            ("hkrpg" or "hyg", "touchFps") => new(game, Mode.TouchFps),
-            ("nap", "touchDx12") => new(game, Mode.TouchDx12),
             _ => null
         };
         if (parts.Length == 3) return options;
-        if (options is not { } selected || !selected.Mode.HasFlag(Mode.Fps)) return null;
+        if (options is not { } selected || selected.Mode != Mode.Fps) return null;
         string value = parts[3];
         if (value.Length is not (2 or 3) || value[0]=='0' || !value.All(char.IsAsciiDigit) ||
             !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int target) || !ValidTarget(game.Key, target))
@@ -46,17 +39,7 @@ internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool Alte
         return selected with { FpsTarget = target };
     }
 
-    internal string[] Arguments(StarRailProfile? graphics)
-    {
-        if (Game.Key == "nap" && Mode == Mode.DirectX12) return ["-use-d3d12"];
-        if (!Mode.HasFlag(Mode.Mobile) || Game.Key == "hk4e" && Mode == Mode.Both) return [];
-        if (Game.Key == "hk4e") return AlternateTouch ? ["-platform_type","CLOUD_THIRD_PARTY_MOBILE"] :
-            ["use_mobile_platform","-is_cloud","1","-platform_type","CLOUD_THIRD_PARTY_MOBILE"];
-        if (Game.Key != "hkrpg" || graphics == null) throw new InvalidDataException();
-        if (!ValidTarget(Game.Key, FpsTarget)) throw new InvalidDataException();
-        var bytes = Mode.HasFlag(Mode.Fps) ? graphics.WithFps(FpsTarget) : graphics.Bytes;
-        return ["-is_cloud","1","-platform_type","CLOUD_WEB_TOUCH","-graphics_setting",Convert.ToBase64String(bytes)];
-    }
+    internal string[] Arguments() => Game.Key == "nap" && Mode == Mode.DirectX12 ? ["-use-d3d12"] : [];
 }
 
 internal sealed record StarRailProfile(byte[] Bytes, int Fps, int Start, int End)

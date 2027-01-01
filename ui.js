@@ -240,7 +240,7 @@ function launchControls(){
  const s=state,g=s.g,G=games[g],isOn=k=>s[k].has(g)&&s.tool;
  const mode=!s.available.has(g)?'定位游戏':s.pending.has(g)?'正在启动':s.running.has(g)?'游戏运行中':s.update.has(g)?'前往更新':'开始游戏';
  const act=({定位游戏:'locate',游戏运行中:'running',前往更新:'official'})[mode]||'play';
- const options=[G.fps?(icon('speed',18)+(isOn('fps')?fpsTarget(g)+' FPS':'默认帧率')):'',G.mobile||G.touch&&s.touchEnabled?(icon(isOn('mobile')||isOn('touch')?'phone':'keyboard',17)+(isOn('mobile')||isOn('touch')?'移动端按钮':'键鼠')):'',G.dx12&&s.dx12.has(g)?'DX12':''].filter(Boolean);
+ const options=[G.fps?(icon('speed',18)+(isOn('fps')?fpsTarget(g)+' FPS':'默认帧率')):'',G.dx12&&s.dx12.has(g)?'DX12':''].filter(Boolean);
  return `${options.length?button('options',options.join('<i></i>')+icon('right',14),'modes','title="启动设置"'):''}
    <div class="startGroup">${button(act,icon(mode==='开始游戏'?'play':mode==='定位游戏'?'folder':mode==='前往更新'?'out':mode==='正在启动'?'reload':'checkCircle',23,1.7)+'<span>'+mode+'</span>','start'+(s.pending.has(g)?' spin':''),s.pending.has(g)?'disabled':'')+glyph('options','tune','启动设置','startOpts',24)}</div>`;
 }

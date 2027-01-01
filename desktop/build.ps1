@@ -7,8 +7,20 @@ param(
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'Launcher.csproj'
 $source = Join-Path $PSScriptRoot 'NuGet.Config'
-$touchArchive = Join-Path $PSScriptRoot 'Components/TouchUILaunch-v0.7.1-win-x64-standard.zip'
-if ((Get-FileHash -LiteralPath $touchArchive -Algorithm SHA256).Hash -ne '32AEDF6368322DC38AEA13063669E0BD31E15151F717CAAC4E2289CEF7162BC3') { throw 'Unexpected touch component archive.' }
+# Keep local archives and unrelated notices out of both the executable and its source snapshot.
+$componentInputs = @(
+    'Components/unlockfps_nc_signed.exe','Components/PetitPlanetFPSUnlocker.exe'
+    'Components/hk4e.LICENSE.txt','Components/hyg.LICENSE.txt'
+    'Components/Inter.LICENSE.txt','Components/MiSans.LICENSE.txt'
+    'Components/QRCoder.LICENSE.txt','Components/WebView2.LICENSE.txt'
+)
+[xml]$projectFile = Get-Content -LiteralPath $project -Raw -Encoding UTF8
+$embeddedInputs = @($projectFile.SelectNodes('//EmbeddedResource') | ForEach-Object {
+    $_.Include -split ';' | Where-Object { $_ -match '^Components[/\\]' }
+})
+if (Compare-Object -ReferenceObject $componentInputs -DifferenceObject $embeddedInputs -CaseSensitive) {
+    throw 'Embedded components and source snapshot inputs do not agree.'
+}
 $work = [System.IO.Path]::GetFullPath($BuildDirectory)
 $release = Join-Path $work 'publish'
 $intermediate = Join-Path $work 'obj'
@@ -38,7 +50,7 @@ function Get-LauncherSourceFiles {
     $files = @(
         Get-ChildItem -File -LiteralPath $sourceRoot | Where-Object { $_.Extension -in '.js','.css' -or $_.Name -eq '打开启动器.html' }
         Get-ChildItem -File -LiteralPath (Join-Path $sourceRoot 'assets') | Where-Object { $_.Extension -in '.svg','.png','.jpg','.webp','.webm','.ttf','.otf','.json' }
-        Get-ChildItem -File -LiteralPath (Join-Path $PSScriptRoot 'Components') | Where-Object { $_.Extension -in '.exe','.txt' -or $_.Name -eq 'TouchUILaunch-v0.7.1-win-x64-standard.zip' }
+        foreach ($relativePath in $componentInputs) { Get-Item -LiteralPath (Join-Path $PSScriptRoot $relativePath) }
         Get-ChildItem -File -LiteralPath $PSScriptRoot | Where-Object { $_.Name -eq 'ArtworkCore.zip' -or $_.Extension -in '.cs','.js','.png','.ico','.json','.csproj','.manifest','.props','.Config','.ps1','.txt' }
     )
     [string[]]$names = $files | ForEach-Object { $_.FullName.Substring($sourceRoot.Length + 1).Replace('\','/') }
