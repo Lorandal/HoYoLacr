@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="125" height="22" viewBox="0 0 125 22" role="img" aria-label="License MITNC-1.1">
+  <title>License MITNC-1.1</title>
+  <rect width="125" height="22" rx="5" fill="#38435b"/>
+  <path fill="#b53e5b" d="M53 0h67q5 0 5 5v12q0 5-5 5h-67z"/>
+  <g fill="#fff" font-family="Arial, sans-serif" font-size="11.5" text-anchor="middle">
+    <text x="26.5" y="15">License</text>
+    <text x="89" y="15" font-weight="bold">MITNC-1.1</text>
+  </g>
+</svg>
