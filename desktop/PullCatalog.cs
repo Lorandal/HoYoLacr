@@ -19,6 +19,19 @@ internal sealed class PullCatalog
     private readonly Dictionary<string,string> genshinIds=new(StringComparer.Ordinal);
     private readonly Dictionary<(string,string),PoolFact[]> schedules=new();
 
+    // Event-exclusive characters seen on the second banner through 7.3 phase I.
+    // An UP entry alone does not prove exclusivity. Leave new IDs unclassified
+    // for merged imports until their event notice confirms limited availability.
+    private static readonly HashSet<int> LimitedOnSecondBanner=
+    [
+        10000002,10000022,10000026,10000029,10000030,10000033,10000037,10000038,
+        10000046,10000047,10000049,10000051,10000052,10000054,10000057,10000058,
+        10000060,10000063,10000066,10000070,10000071,10000073,10000075,10000078,
+        10000082,10000084,10000086,10000087,10000089,10000091,10000093,10000094,
+        10000095,10000096,10000098,10000099,10000103,10000104,10000106,10000107,
+        10000112,10000116,10000120,10000122,10000123,10000130,10000140,10000147
+    ];
+
     private PullCatalog()
     {
         using var stream=typeof(PullCatalog).Assembly.GetManifestResourceStream("app.banners")
@@ -47,20 +60,33 @@ internal sealed class PullCatalog
         return p;
     }
 
-    // "1" and "2" mean debut and rerun. "0" is a known non-featured result.
-    internal string? Release(string game,Pull p)
+    private static string? BannerRelease(PoolFact[] banners,string time,int item)
     {
-        if(!int.TryParse(p.Item,NumberStyles.None,CultureInfo.InvariantCulture,out int item)||item<=0
-            ||!items.ContainsKey((game,p.Item))||!schedules.TryGetValue((game,p.Pool),out var banners))return null;
         bool covered=false;
         foreach(var b in banners)
         {
-            if(string.CompareOrdinal(p.Time,b.Begin)<0||string.CompareOrdinal(p.Time,b.End)>0)continue;
+            if(string.CompareOrdinal(time,b.Begin)<0||string.CompareOrdinal(time,b.End)>0)continue;
             covered=true;
             if(b.Ups.Contains(item))return "1";
             if(b.Ups.Contains(-item))return "2";
         }
         return covered?"0":null;
+    }
+
+    // "1" and "2" mean debut and rerun. "0" is a known non-featured result.
+    internal string? Release(string game,Pull p)
+    {
+        if(!int.TryParse(p.Item,NumberStyles.None,CultureInfo.InvariantCulture,out int item)||item<=0
+            ||!items.TryGetValue((game,p.Item),out var info)||!schedules.TryGetValue((game,p.Pool),out var banners))return null;
+        var direct=BannerRelease(banners,p.Time,item);
+        // Some backups keep only the shared 301 group. Resolve the display
+        // without changing the source pool used for merging and re-export.
+        if(direct!="0"||game!="hk4e"||p.Pool!="301"||!schedules.TryGetValue((game,"400"),out var second))return direct;
+        var alternate=BannerRelease(second,p.Time,item);
+        if(alternate is not ("1" or "2"))return direct;
+        if(!LimitedOnSecondBanner.Contains(item)||info.Rank!="5"||p.Rank!="5"||
+            genshinIds.TryGetValue(p.Name,out var named)&&named!=p.Item)return null;
+        return alternate;
     }
 
     internal static readonly Dictionary<string,string[][]> Pools=new()

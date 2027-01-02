@@ -132,7 +132,7 @@ function records(){
  <div class="ledgerStats">
  ${overview(all,true)}
  <section class="poolSummary">
- <div class="sumHead"><div><h2>卡池明细</h2>${g==='hk4e'&&index===0?button('math','捕获明光（推定） '+(p.radiance==null?'—':p.radiance+' 次'),'radianceTotal','title="统计说明"'):''}</div><span>${s.updated.has(key())?'刚刚更新':label}</span></div>
+ <div class="sumHead"><div><h2>卡池明细</h2>${g==='hk4e'&&index===0?button('math:radiance','捕获明光（推定） '+(p.radiance==null?'—':p.radiance+' 次'),'radianceTotal','title="查看捕获明光预测与统计说明"'):''}</div><span>${s.updated.has(key())?'刚刚更新':label}</span></div>
  <div class="readings">${readings}</div>
  </section></div></div></div>`
 }

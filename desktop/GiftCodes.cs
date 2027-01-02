@@ -11,7 +11,20 @@ internal sealed record GiftCode(string code,string source,DateTimeOffset? expire
 
 internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? handler=null,TimeProvider? clock=null):IDisposable
 {
-    internal sealed record Item(string code,string source,long? expires,string reward,bool uncertain,bool dateOnly=false);
+    internal sealed record Item(string code,string source,long? expires,string reward,bool uncertain,bool dateOnly=false)
+    {
+        // Send the same boundary to the drawer so it can age out rows while
+        // offline, even on a machine in a different time zone.
+        public long? hideAt
+        {
+            get
+            {
+                if(expires is not long end)return null;
+                if(end>=LastMonthStart)return DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+                return DateTimeOffset.FromUnixTimeMilliseconds(end).ToOffset(ChinaOffset).AddMonths(1).ToUnixTimeMilliseconds();
+            }
+        }
+    }
     internal sealed record Reply(string key,int serial,string status,long updated,Item[] items)
     {
         public string type=>"gifts";
@@ -34,8 +47,11 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
     private const int MaxBytes=256*1024;
     private const int MaxHistory=24;
     private static readonly TimeSpan Retain=TimeSpan.FromDays(7);
-    private static readonly TimeSpan HistoryAge=TimeSpan.FromDays(60);
+    // Publication lookback also covers long-running birthday gifts and
+    // duplicate cutoffs. Display lifetime is a calendar month after expiry.
+    private static readonly TimeSpan SourceLookback=TimeSpan.FromDays(60);
     private static readonly TimeSpan ChinaOffset=TimeSpan.FromHours(8);
+    private static readonly long LastMonthStart=new DateTimeOffset(9999,12,1,0,0,0,ChinaOffset).ToUnixTimeMilliseconds();
 
     // Date-only references have an exclusive boundary for filtering, never a known clock time.
     private readonly record struct Cutoff(DateTimeOffset? End,bool DayOnly=false,DateTimeOffset? From=null)
@@ -111,10 +127,11 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
     }
 
     private static string[] Sources(string game)=>game switch {
-        "hk4e"=>["米游社前瞻","BetterGI","Gachage"],
-        "hkrpg"=>["米游社前瞻","三月七助手","Gachage"],
-        "nap"=>["米游社前瞻","Gachage"],
-        "bh3" or "hyg"=>["米游社公告"],
+        "hk4e"=>["米游社前瞻","BetterGI","Gachage","观测枢"],
+        "hkrpg"=>["米游社前瞻","三月七助手","Gachage","BWIKI","StarRailAssistant"],
+        "nap"=>["米游社前瞻","Gachage","BWIKI"],
+        "hyg"=>["米游社公告","BWIKI","木木与 Holyfox"],
+        "bh3"=>["米游社公告","爱酱小跟班"],
         _=>throw new ArgumentException(nameof(game))
     };
 
@@ -143,7 +160,13 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
                 "米游社前瞻"=>Live(game,network.Get,now,ct,retainEnds:true),
                 "米游社公告"=>Posts(game,Get,now,ct,retainEnds:true),
                 "Gachage"=>CommunityCodes(game,Get,now,ct,retainEnds:true),
-                _=>Lists(game,Get,now,ct,retainEnds:true)
+                "BetterGI" or "三月七助手"=>Lists(game,Get,now,ct,retainEnds:true),
+                "观测枢"=>Observatory(game,Get,now,ct,retainEnds:true),
+                "BWIKI"=>WikiCodes(game,Get,now,ct,retainEnds:true),
+                "木木与 Holyfox"=>PlanetCodes(Get,now,ct,retainEnds:true),
+                "爱酱小跟班"=>AssistantPosts(game,Get,now,ct,retainEnds:true),
+                "StarRailAssistant"=>RailAssistant(game,Get,now,ct,retainEnds:true),
+                _=>throw new ArgumentException(nameof(source))
             }).ConfigureAwait(false);
             return new(game,source,time.GetUtcNow().ToUnixTimeMilliseconds(),Items(rows,source),3);
         }
@@ -164,7 +187,7 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
             using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
             if(file.Length is <2 or >MaxBytes||!WindowsTrust.SamePath(file))return;
             var records=JsonSerializer.Deserialize<Snapshot[]>(file,new JsonSerializerOptions{MaxDepth=5,AllowDuplicateProperties=false});
-            if(records==null||records.Length>3)return;
+            if(records==null||records.Length>Sources(game).Length)return;
             foreach(var entry in records)
                 if(entry!=null&&entry.Schema is 0 or 2 or 3&&entry.Game==game&&Sources(game).Contains(entry.Source)&&
                     entry.Updated>0&&entry.Updated<=now&&entry.Items is {Length:<=128}&&
@@ -188,14 +211,15 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
         try
         {
             if(CommunityFiles.Local(root,"public-gifts-"+game+".json") is not {} path)return;
-            var bytes=JsonSerializer.SerializeToUtf8Bytes(slot.Last.Values.ToArray());
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(slot.Last.Values.ToArray(),CacheOptions);
             if(bytes.Length<=MaxBytes)ComponentFile.Write(path,bytes,true);
         }
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException){}
     }
 
+    private static readonly JsonSerializerOptions CacheOptions=new(){IgnoreReadOnlyProperties=true};
     private static long ChinaDay(long end)=>(end+(long)ChinaOffset.TotalMilliseconds)/86_400_000;
-    private static bool Official(Item item)=>item.source is "米游社前瞻" or "米游社公告";
+    private static bool Official(Item item)=>item.source is "米游社前瞻" or "米游社公告" or "爱酱小跟班";
 
     // Pick a deadline before filtering expired rows, both within one response and across sources.
     // A stale mirror must not become the winner just because the verified deadline has passed.
@@ -206,11 +230,16 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
         var latestDay=rows.Where(x=>x.item.dateOnly).Max(x=>x.item.expires);
         // A confirmed later issue can reuse a code, but an uncertain mirror cannot extend it.
         static int Trust(Item item)=>!item.uncertain?0:Official(item)?1:2;
+        // A supplemental time may refine a date on the same Beijing day,
+        // but must not replace an established time or move the date.
+        static bool Supplemental(Item item)=>item.source is "BWIKI" or "观测枢" or "StarRailAssistant" or "木木与 Holyfox";
+        bool knownEnd=rows.Any(x=>!Supplemental(x.item)&&!x.item.dateOnly&&x.item.expires!=null);
         var trustByDay=rows.Select(x=>x.item).Where(x=>!x.dateOnly&&x.expires!=null)
             .GroupBy(x=>ChinaDay(x.expires!.Value)).ToDictionary(g=>g.Key,g=>g.Min(Trust));
         int Priority(Item item)
         {
             if(item.expires is not long end)return 5;
+            if(Supplemental(item)&&(knownEnd||latestDay is long day&&ChinaDay(end)!=ChinaDay(day-1)))return 6;
             if(!item.dateOnly&&trustByDay[ChinaDay(end)]<Trust(item))return 6;
             if(end<=now)return item.dateOnly||latestDay-end>86_400_000?4:2;
             return item.dateOnly?3:item.uncertain?1:0;
@@ -224,7 +253,7 @@ internal sealed partial class GiftCodes(string? root=null,HttpMessageHandler? ha
             (x.expires==null||x.expires==best.item.expires))?.reward??"";
         return (best.value,reward);
     }
-    private static bool RecentEnd(Item item,long now)=>item.expires is long end&&end<=now&&now-end<HistoryAge.TotalMilliseconds;
+    private static bool RecentEnd(Item item,long now)=>item.expires<=now&&item.hideAt>now;
     private static IEnumerable<Item> History(Snapshot snapshot,long now)=>
         snapshot.Items.Concat(snapshot.History??[]).Where(x=>RecentEnd(x,now));
 

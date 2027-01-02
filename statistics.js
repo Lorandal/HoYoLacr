@@ -82,7 +82,7 @@ function characterOutcomes(pool){
  let next=pool.knownStart?'small':null,losses=0,count=null;
  for(let i=pool.hits.length-1;i>=0;i--){
    const hit=pool.hits[i],{day,up,pulls}=hit;
-   const dated=typeof day==='string'&&/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(day);
+   const dated=validWishTime(day);
    const known=!pool.missing&&typeof up==='boolean';
    const interrupted=!known||!(pulls>0&&pulls<=90)||next==='guaranteed'&&!up;
    if(interrupted){
@@ -102,7 +102,109 @@ function characterOutcomes(pool){
    outcomes.set(hit,{pity,radiance,interrupted});
    next=known?(up?'small':'guaranteed'):null
  }
+ // Preserve the published streak rule even if the community model disagrees.
+ if(count!==null)radianceForecast(pool,hit=>{
+   const outcome=outcomes.get(hit);
+   if(outcome.pity==='small'&&!outcome.radiance){
+     outcome.radiance=true;outcome.modelOnly=true;count++
+   }
+ });
  return {outcomes,radiance:count}
+}
+// GGanalysis, Character Event Wish, https://onebst.github.io/GGanalysis/games/genshin_impact/gacha_models.html
+// These model rates apply to a non-guaranteed 5-star. They are not the published
+// base rate per wish.
+const radianceRates=[0,0,0,0,0,0,.01,.05,.25,1];
+const radianceWait=(()=>{
+ // E includes the triggering small pity. Guaranteed pulls do not advance it.
+ let e=radianceRates.map(()=>0);
+ for(let step=0;step<512;step++){
+   const next=radianceRates.map((p,i)=>1+(1-p)/2*(e[Math.max(0,i-2)]+e[Math.min(9,i+3)]));
+   if(next.every((v,i)=>Math.abs(v-e[i])<1e-11))return next;
+   e=next
+ }
+ return e
+})();
+function validWishTime(day){
+ if(typeof day!=='string'||!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(day))return false;
+ const iso=day.replace(' ','T'),stamp=Date.parse(iso+'Z');
+ return Number.isFinite(stamp)&&new Date(stamp).toISOString().slice(0,19)===iso
+}
+// A later loss can exclude a possible ordinary win several cycles earlier.
+// Trace only feasible paths within each continuous segment, never a rounded %.
+function traceRadiance(history,mark){
+ let allowed=1023;
+ for(let i=history.length-1;i>=0;i--){
+   const {hit,edges}=history[i];
+   let before=0,ordinary=false;
+   for(const [from,to,trigger] of edges)if(allowed & (1<<to)){
+     before|=1<<from;
+     if(!trigger)ordinary=true
+   }
+   if(before&&!ordinary)mark(hit);
+   allowed=before
+ }
+ history.length=0
+}
+function radianceForecast(pool,mark){
+ if(!pool?.hits?.length||pool.missing)return null;
+ const since='2024-08-28 06:00:00',history=[];
+ const point=c=>radianceRates.map((_,i)=>+(i===c));
+ let previous='',anchored=!!pool.knownStart,guaranteed=anchored?false:null,states=null,losses=0;
+ function reset(){
+   states=null;guaranteed=null;anchored=false;losses=0
+ }
+ for(let i=pool.hits.length-1;i>=0;i--){
+   const hit=pool.hits[i],{up,day,pulls}=hit;
+   if(!validWishTime(day)||day<previous)return null;
+   previous=day;
+   if(day<since){anchored=true;guaranteed=typeof up==='boolean'?!up:null;continue}
+   if(typeof up!=='boolean'||!Number.isInteger(pulls)||pulls<1||pulls>90||guaranteed&&!up){
+     traceRadiance(history,mark);reset();continue
+   }
+   // Keep separate distributions for possible initial states, without
+   // assuming equal prior odds for an import that begins mid-cycle.
+   if(!states)states=anchored?[point(3)]:radianceRates.map((_,i)=>point(i));
+   const edges=[],updated=[];
+   if(up&&guaranteed!==false){
+     for(const weights of states){
+       updated.push(weights);
+       if(mark)weights.forEach((w,c)=>{if(w)edges.push([c,c,false])})
+     }
+   }
+   if(!guaranteed)for(const weights of states){
+     const next=Array(weights.length).fill(0);
+     for(let c=0;c<weights.length;c++){
+       if(!weights[c])continue;
+       const p=radianceRates[c],ordinary=weights[c]*(1-p)/2;
+       const target=up?Math.max(0,c-2):Math.min(9,c+3);
+       next[target]+=ordinary;
+       if(mark&&ordinary)edges.push([c,target,false]);
+       if(up&&p){
+         next[3]+=weights[c]*p;
+         if(mark)edges.push([c,3,true])
+       }
+     }
+     const mass=next.reduce((s,v)=>s+v,0);
+     if(mass>0)updated.push(next.map(v=>v/mass))
+   }
+   if(!updated.length){
+     // A contradictory model cannot supply historical markers. A third
+     // observed loss still takes precedence and needs its own guarantee.
+     history.length=0;
+     if(!up&&losses===2)updated.push(point(9));
+     else{reset();continue}
+   }else if(mark)history.push({hit,edges});
+   if(!up)losses++;else if(!guaranteed)losses=0;
+   states=updated;guaranteed=!up
+ }
+ traceRadiance(history,mark);
+ if(!states||pool.pending>=90)return null;
+ const bounds=values=>{
+   const means=states.map(w=>w.reduce((s,v,i)=>s+v*values[i],0));
+   return [Math.min(...means),Math.max(...means)]
+ };
+ return {guaranteed,confirmed:losses===3&&!guaranteed,chance:bounds(radianceRates),wait:bounds(radianceWait)}
 }
 function cycleStats(pool,mode,game,index){
  // Unmarked supplies and the uncategorized group use the complete drop list.
@@ -251,6 +353,29 @@ function overview(m,merged=false){
  <div class="costPair">${spendLine(g,0,m.pools[0])+spendLine(g,1,m.pools[1])}</div>`}
  </section>`
 }
+function radiancePanel(pool){
+ const forecast=radianceForecast(pool);
+ const card=body=>group('捕获明光预测','<div class="radianceForecast">'+body+'</div>');
+ if(!forecast)return card('<p>暂时无法估算。请检查或补充 5.0 以来的角色活动祈愿记录。</p>');
+ const {guaranteed,confirmed,chance:[lo,hi],wait:[short,long]}=forecast;
+ const notice=guaranteed?'<p>下一个五星是大保底，必得当期 UP。以下预测从之后的小保底算起。</p>':'';
+ if(lo===0&&hi===1)return card(notice+'<p>早期记录不足，暂时无法估算。请补充更早的角色活动祈愿记录。</p>');
+ const range=(a,b)=>a===b?a:a+'–'+b;
+ const percent=p=>p===1?'100%':p>0.999?'&gt;99.9%':p<0.001?'&lt;0.1%':+(p*100).toFixed(1)+'%';
+ const chance=hi===0?'极低':lo===0&&hi>=.001?'≤ '+percent(hi):range(percent(lo),percent(hi));
+ const up=range(percent((1+lo)/2),percent((1+hi)/2));
+ const count=range(+short.toFixed(1),+long.toFixed(1));
+ const details=confirmed?'连续 3 轮都靠大保底获得 UP。按祈愿规则，下一个五星将触发明光。':
+   lo===1?'模型预计下次小保底触发明光，仅供参考。':
+   '触发明光平均还需 <b>'+count+' 次小保底</b>。';
+ return card(notice+
+   '<div class="radianceHeading"><b>下次小保底</b><span>GGanalysis 社区模型估算</span></div>'+
+   '<div class="radianceMetrics"><div>触发明光<strong>'+chance+'</strong></div>'+
+   '<div>获得当期 UP<strong>'+up+'</strong></div></div>'+
+   '<p>'+details+'</p>'+
+   (lo<1?'<p class="radianceHint">含触发当次，不计大保底。平均次数不是上限。'+
+     (hi-lo>1e-8||long-short>1e-8?'早期记录不全，按可能的初始计数显示估算范围。':'')+'</p>':''))
+}
 function mathPanel(){
  const s=state,g=s.record,opt=overviewSetup[g],all=summaryFor(),{pools:[a,b],total}=all;
  const paragraph=(name,body)=>`<div class="explainer"><b>${name}</b><p>${body}</p></div>`;
@@ -272,13 +397,15 @@ function mathPanel(){
  }
  const specials=usesUp(g)?
   paragraph('小保底、连 UP 和连歪',opt.main+'中有 '+(a.wins+a.losses)+' 次小保底可以确定结果，其中 '+a.wins+' 次获得当期 UP。大保底不计入连 UP 或连歪，也不会打断连续记录。遇到无法确定的结果时，连续记录中断。')+
-  (g==='hk4e'?paragraph('捕获明光','捕获明光自 5.0 版本起生效。两个角色活动祈愿共用保底。连续 3 次通过大保底获得当期 UP 角色后，下一次获得的五星角色将以蓝粉渐变底色标出。遇到无法判断的记录时，会重置连续次数。祈愿记录不含捕获明光标记，此处仅为推算结果，实际触发次数可能更多。'):'')+
+  (g==='hk4e'?paragraph('捕获明光','5.0 起两个角色活动祈愿一起计算。连续 3 轮都靠大保底获得 UP 后，下一个五星必触发明光。蓝粉底还包括按 GGanalysis 社区模型回溯、能排除普通命中的记录。记录有断档就分段推算。游戏记录未标明实际触发情况，推定次数可能有误。'):'')+
+  (g==='hk4e'&&s.pool===0?paragraph('预测怎么算','官方公布的明光基础概率为 0.018%，含明光的综合 UP 概率为 55%。小保底获得 UP 时，记录无法区分普通命中和明光。预测按社区模型计算两种可能，在明光计数较低时将触发概率近似为零。'):'')+
   paragraph('首发与复刻','已确认卡池期次的'+opt.subject+'中，首发 '+a.debut+' 次，复刻 '+a.rerun+' 次，均包含必得 UP。'):
   g==='hyg'?paragraph('服饰和家具','服饰和家具分别按物品名称去重，收集进度分开统计。抽到重复物品所用的抽数计入下一件新物品。'):
   g==='bh3'?paragraph('分开计算补给','角色补给统计获得 S 级角色的次数，装备补给只统计获得目标武器的次数。'):
   paragraph('常驻颂愿与活动颂愿','常驻统计四星套装形录，活动统计五星装扮。因记录无法区分实际消耗的道具，常驻颂愿按重现晶簇折算，活动颂愿按绮刻之楔折算。');
  return title('统计说明')+
  `<p class="sectionNote">${drawName()} · UID ${currentUID()}　${window.lacrLedger?'本地记录':'示例数据'}</p>`+
+ (g==='hk4e'&&s.pool===0?radiancePanel(sample(0)):'')+
  group('统计范围',paragraph('总抽数与间隔',(g==='beyond'?'常驻和活动颂愿合计 ':'已加载的卡池共 ')+total+' 抽，包含垫抽。最长间隔按两次抽取之间的完整天数计算。'+(window.lacrLedger?'记录不完整时，间隔可能偏长。':'记录不完整时不显示间隔。'))+specials)+
  group('每次获得目标的平均抽数',(usesUp(g)?paragraph('平均抽数','平均抽数从已导入的第一抽算起，不计入当前垫抽。记录不全时，结果可能偏低。UP 平均抽数包含中途歪掉的抽数，上次获得 UP 后的抽数不计入平均值。遇到无法判断是否为 UP 的记录时，会从下一次确认获得 UP 后重新计算。'):'')+formula(opt.subject,a)+formula(opt.gear,b))+
  group('数据说明',(g==='hyg'?'':paragraph('当期 UP 标记','根据抽取时的卡池名单标记 UP，包括必得 UP。无法确认卡池期次时不标记。'+(window.lacrLedger?'期次资料更新至 2026 年 12 月，按北京时间匹配。':'示例名单只用于预览。')))+paragraph('显示真实抽数','从上次抽到目标后的第一抽开始，直到再次抽到目标。'+(usesUp(g)?'按已导入的记录从第一抽算起。':'若无法确定起点，首次抽到目标所用的抽数不计入平均值。')+(opt.rate?'平均花费按未取整的平均抽数乘以 '+opt.rate+' 计算，不代表充值金额。':'不同道具的用量分开统计。'))+

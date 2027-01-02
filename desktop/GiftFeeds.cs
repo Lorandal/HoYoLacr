@@ -11,6 +11,65 @@ namespace Lacr;
 
 internal sealed partial class GiftCodes
 {
+    internal const string ObservatoryUrl="https://act-api-takumi-static.mihoyo.com/hoyowiki/genshin/wapi/entry_page?entry_page_id=501526";
+
+    internal static async Task<List<GiftCode>> Observatory(string game,Func<string,CancellationToken,Task<string>> get,
+        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(game!="hk4e")return [];
+        string body=await get(ObservatoryUrl,ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if(body.Length>512*1024)throw new InvalidDataException();
+        var options=new JsonDocumentOptions{MaxDepth=16,AllowDuplicateProperties=false};
+        using var doc=JsonDocument.Parse(body,options);
+        var page=doc.RootElement.At("data").At("page");
+        var modules=page.At("modules");
+        if(doc.RootElement.Num("retcode")!=0||page.Str("id")!="501526"||page.Str("name")!="【观测枢】原神兑换码查询"||
+            page.Str("status")!="Online"||page.At("beta").ValueKind!=JsonValueKind.False||
+            modules.ValueKind!=JsonValueKind.Array||modules.GetArrayLength()>64)throw new InvalidDataException();
+        const string permanent="国服永久兑换码",limited="国服限时兑换码";
+        HashSet<string> sections=[];
+        List<GiftCode> gifts=[];
+        foreach(var module in modules.EnumerateArray())
+        {
+            var name=module.Str("name");
+            if(name is not (permanent or limited)||module.Yes("is_hidden"))continue;
+            if(module.At("is_hidden").ValueKind!=JsonValueKind.False||!sections.Add(name)||
+                module.ArrayOf("components").ToArray() is not [var entry]||entry.Str("component_id")!="copy_base_info")
+                throw new InvalidDataException();
+            using var component=JsonDocument.Parse(entry.Str("data"),options);
+            var list=component.RootElement.At("list");
+            if(list.ValueKind!=JsonValueKind.Array||list.GetArrayLength()>128)throw new InvalidDataException();
+            DateTimeOffset? end=null;
+            foreach(var row in list.EnumerateArray())
+            {
+                ct.ThrowIfCancellationRequested();
+                if(row.At("value").ValueKind!=JsonValueKind.String||row.At("key").ValueKind!=JsonValueKind.String||
+                    row.Str("key").Length>2048)throw new InvalidDataException();
+                string key=Regex.Replace(row.Str("key"),@"</?p>|</?span(?: style=""[^""]*"")?>","",
+                    RegexOptions.NonBacktracking,TimeSpan.FromMilliseconds(100)).Trim();
+                if(key.Contains('<')||key.Contains('>'))throw new InvalidDataException();
+                // The blank code row starts a group. A missing or malformed group
+                // deadline must never turn a limited code into a permanent one.
+                if(name==limited&&row.Str("value")=="")
+                {
+                    const string prefix="有效期至";
+                    if(!key.StartsWith(prefix,StringComparison.Ordinal)||!DateTime.TryParseExact(key[prefix.Length..].Trim(),
+                        ["yyyy年M月d日H:mm:ss","yyyy年M月d日 H:mm:ss","yyyy年M月d日H:mm","yyyy年M月d日 H:mm"],
+                        CultureInfo.InvariantCulture,DateTimeStyles.None,out var stamp))throw new InvalidDataException();
+                    end=new DateTimeOffset(stamp,ChinaOffset);
+                    continue;
+                }
+                if(name==limited&&end==null)throw new InvalidDataException();
+                if(Announcements.Restricted.IsMatch(key))continue;
+                gifts.Add(new(Feeds.Code(row.Str("value")),"观测枢",end,Feeds.Reward(key.Replace('*','×')),uncertain:true));
+            }
+        }
+        if(!sections.Contains(permanent))throw new InvalidDataException();
+        return DistinctCodes(gifts,now,retainEnds);
+    }
+
     internal static async Task<List<GiftCode>> Lists(string game,Func<string,CancellationToken,Task<string>> get,
         DateTimeOffset now,CancellationToken ct,bool retainEnds=false)
     {
@@ -95,7 +154,7 @@ internal sealed partial class GiftCodes
         // Use Unicode scalar values throughout. UTF-16 character classes split supplementary Han characters.
         internal static bool IsCode(string code,bool announcement=false)
         {
-            if(code.Length is <3 or >64)return false;
+            if(code.Length is <3 or >64||code is "暂无兑换码" or "暂未公布" or "未公布" or "待公布" or "敬请期待" or "无兑换码" or "已失效" or "已过期")return false;
             bool han=false,letter=false,digit=false;
             int length=0;
             foreach(var rune in code.EnumerateRunes())

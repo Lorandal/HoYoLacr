@@ -7,7 +7,38 @@ namespace Lacr;
 
 internal enum Mode { Normal = 0, Fps = 1, DirectX12 = 4 }
 
-internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool KeepHdr=true, int FpsTarget=120, bool MobileUi=false)
+internal enum WindowStyleChoice { Default, Window, Borderless, Fullscreen }
+
+internal readonly record struct LaunchDisplay(int Width, int Height, WindowStyleChoice Window, bool? Hdr)
+{
+    internal bool HasSize => Width != 0;
+    internal bool Windowed => Window is WindowStyleChoice.Window or WindowStyleChoice.Borderless;
+    internal bool Borderless => Window == WindowStyleChoice.Borderless;
+
+    internal static LaunchDisplay? Parse(string size, string mode, string hdr, LaunchOptions launch)
+    {
+        static bool Dimension(string text, int min, int max, out int n) =>
+            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out n) &&
+            n >= min && n <= max && text[0] != '0' && text.All(char.IsAsciiDigit);
+        int width=0, height=0;
+        if (size != "0x0" && (size.Split('x') is not [var w, var h] ||
+            !Dimension(w,640,7680,out width) || !Dimension(h,360,4320,out height))) return null;
+        WindowStyleChoice? window = mode switch {
+            "default" => WindowStyleChoice.Default, "window" => WindowStyleChoice.Window,
+            "borderless" => WindowStyleChoice.Borderless, "fullscreen" => WindowStyleChoice.Fullscreen,
+            _ => null
+        };
+        if (window == null || hdr is not ("auto" or "on" or "off") ||
+            hdr != "auto" && launch.Game.Key != "hk4e") return null;
+        var display = new LaunchDisplay(width, height, window.Value, hdr == "auto" ? null : hdr == "on");
+        if (launch.Game.Key == "hyg" && (launch.Mode != Mode.Fps || display.HasSize && !display.Windowed))
+            return null;
+        return display == default ? null : display;
+    }
+}
+
+internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool KeepHdr=true, int FpsTarget=120, bool MobileUi=false,
+    LaunchDisplay Display=default)
 {
     internal static bool ValidTarget(string game, int target) => game switch
     {
@@ -18,7 +49,26 @@ internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool Keep
 
     internal static LaunchOptions? Parse(string command)
     {
+        if (command.Length > 90) return null;
         var parts = command.Split(':');
+        if (parts.Length < 6) return ParseBase(parts);
+        if (parts.Length > 8 || parts[^4] != "display" || ParseBase(parts[..^4]) is not { } launch ||
+            LaunchDisplay.Parse(parts[^3],parts[^2],parts[^1],launch) is not { } display) return null;
+        // Display settings use the game's own HDR value, never the component's persistent override.
+        return launch with { Display=display, KeepHdr=false };
+    }
+
+    internal static string? LinkedGenshin(string command)
+    {
+        int i=command.IndexOf(":bgi",StringComparison.Ordinal);
+        if (i<0 || i+4!=command.Length && !command.AsSpan(i+4).StartsWith(":display:",StringComparison.Ordinal))
+            return null;
+        string raw=command.Remove(i,4);
+        return Parse(raw) is { Game.Key:"hk4e" } ? raw : null;
+    }
+
+    private static LaunchOptions? ParseBase(string[] parts)
+    {
         if (parts.Length is not (2 or 3 or 4) || parts[0] != "play" || Product.Find(parts[1]) is not { } game) return null;
         if (parts.Length == 2) return new(game, Mode.Normal);
         LaunchOptions? options = (game.Key, parts[2]) switch
@@ -39,7 +89,19 @@ internal readonly record struct LaunchOptions(Product Game, Mode Mode, bool Keep
         return selected with { FpsTarget = target };
     }
 
-    internal string[] Arguments() => Game.Key == "nap" && Mode == Mode.DirectX12 ? ["-use-d3d12"] : [];
+    internal string[] Arguments()
+    {
+        if (FrameTool.For(this)!=null) return [];
+        List<string> args=[];
+        if (Game.Key=="nap" && Mode==Mode.DirectX12) args.Add("-use-d3d12");
+        if (Display.HasSize)
+            args.AddRange(["-screen-width",Display.Width.ToString(CultureInfo.InvariantCulture),
+                           "-screen-height",Display.Height.ToString(CultureInfo.InvariantCulture)]);
+        if (Display.Windowed) args.AddRange(["-screen-fullscreen","0"]);
+        if (Display.Borderless) args.Add("-popupwindow");
+        if (Display.Window==WindowStyleChoice.Fullscreen) args.AddRange(["-screen-fullscreen","1","-window-mode","borderless"]);
+        return args.ToArray();
+    }
 }
 
 internal sealed record StarRailProfile(byte[] Bytes, int Fps, int Start, int End)

@@ -8,7 +8,8 @@ namespace Lacr;
 internal sealed class GameService(IInstallSource source, IProgramStarter starter, bool offline = false,
     StarRailSettings? graphics = null, string? frameRoot = null, Func<long>? tickCount = null,
     Func<int, string, bool>? focusWindow = null, Func<string,int,int?>? railProbe = null,
-    Func<string,int,int?>? ownerProbe = null)
+    Func<string,int,int?>? ownerProbe = null,
+    Func<Product,int,string,CancellationToken,bool>? closeWindow = null)
 {
     private readonly ProductionCatalog catalog = new();
     private readonly Dictionary<string, Install> installed = Product.All.ToDictionary(p => p.Key, _ => Install.Missing);
@@ -24,6 +25,7 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     private readonly Dictionary<string, string> restoreChannels = new();
     private readonly Dictionary<string, string> pendingFolders = new();
     private readonly Dictionary<string, (string Path, long Until)> starting = new();
+    private (GenshinHdr Change, CancellationTokenRegistration Cancellation)? pendingGenshinHdr;
     private Install official = Install.Missing;
     private readonly SemaphoreSlim access = new(1, 1);
     private bool initialized;
@@ -94,12 +96,15 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
     private static Product? FocusTarget(string message) =>
         message.Split(':') is ["focus", var key] ? Product.Find(key) : null;
 
+    internal static Product? CloseTarget(string message) =>
+        message.Split(':') is ["closeGame", var key] ? Product.Find(key) : null;
+
     private static (Product Game, string Channel)? ChannelTarget(string message) =>
         message.Split(':') is ["selectChannel", var key, var channel] && channel is "cn" or "bili" or "os" &&
         Product.Find(key) is { } game ? (game, channel) : null;
 
     internal static bool Allowed(string message) => message is "library" or "rescan" or "handoff" or "probe"
-        || FolderTarget(message) != null || FocusTarget(message) != null || ChannelTarget(message) != null
+        || FolderTarget(message) != null || FocusTarget(message) != null || CloseTarget(message) != null || ChannelTarget(message) != null
         || LaunchOptions.Parse(message) != null;
 
     internal Task<string> VerifiedHistoryLocation(string key,CancellationToken token) =>
@@ -152,8 +157,9 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
             var options = LaunchOptions.Parse(command);
             var folderTarget = FolderTarget(command);
             var focus = FocusTarget(command);
+            var close = CloseTarget(command);
             var channel = ChannelTarget(command);
-            string? key = options?.Game.Key ?? folderTarget?.Key ?? focus?.Key ?? channel?.Game.Key;
+            string? key = options?.Game.Key ?? folderTarget?.Key ?? focus?.Key ?? close?.Key ?? channel?.Game.Key;
             string result;
             try
             {
@@ -168,6 +174,8 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                     await Task.Run(() => Scan(token), token);
                     result = command;
                 }
+                else if (close != null)
+                    result = await Task.Run(() => CloseGame(close, token), token);
                 else if (!initialized) result = "notReady";
                 else if (channel is { } choice)
                     result = await Task.Run(() => SelectChannel(choice.Game, choice.Channel, token), token);
@@ -216,10 +224,10 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                     result = await Task.Run(() => StartGame(options!.Value, token), token);
                 }
             }
-            catch (Win32Exception e) when (e.NativeErrorCode == 1223) { result = "cancelled"; }
+            catch (Win32Exception e) when (close == null && e.NativeErrorCode == 1223) { result = "cancelled"; }
             catch (Exception e) when (InstallPolicy.SafeFailure(e) || e is System.Net.Http.HttpRequestException)
             { result = command is "library" or "rescan" ? "scanFailed" :
-                focus != null ? "focusUnavailable" : channel != null ? "channelUnavailable" :
+                close != null ? "closeUnavailable" : focus != null ? "focusUnavailable" : channel != null ? "channelUnavailable" :
                 folderTarget != null ? "folderSaveFailed" : "startFailed"; }
             return Snapshot(result, key);
         }
@@ -362,9 +370,12 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                 restoreChannels[key] = entry.Channel;
                 installed[key] = entry = active;
             }
-            if (starting.TryGetValue(key, out var request) &&
-                (!entry.Ready || running.ContainsKey(request.Path) || !string.Equals(request.Path, entry.Path, StringComparison.OrdinalIgnoreCase)))
-                starting.Remove(key);
+            if (starting.TryGetValue(key, out var request))
+            {
+                bool observed = running.ContainsKey(request.Path);
+                if (observed || !entry.Ready || !string.Equals(request.Path, entry.Path, StringComparison.OrdinalIgnoreCase))
+                    FinishStarting(key, observed);
+            }
             if (entry.Ready && running.TryGetValue(entry.Path!, out int pid))
             {
                 tracked[key] = pid;
@@ -492,6 +503,23 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
         return false;
     }
 
+    private bool PrepareHdr(LaunchOptions options, VerifiedFile check, out GenshinHdr? hdr)
+    {
+        hdr = null;
+        return options.Display.Hdr == null || !offline &&
+            GenshinHdr.TryApply(options.Game.Key, check.Item, options.Display.Hdr, out hdr);
+    }
+
+    private void FinishStarting(string key, bool observed)
+    {
+        starting.Remove(key);
+        if (key != "hk4e" || pendingGenshinHdr is not { } pending) return;
+        pendingGenshinHdr = null;
+        pending.Cancellation.Dispose();
+        if (observed) pending.Change.Commit();
+        else pending.Change.Dispose();
+    }
+
     private string StartGame(LaunchOptions options, CancellationToken token)
     {
         var game = options.Game;
@@ -533,10 +561,25 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                 if (!check.PathStillMatches) return "changed";
                 if (!WindowsTrust.SamePath(component)) return "toolChanged";
                 if (tool.Conflict()) return "toolConflict";
-                int toolPid = starter.Start(tool.StartInfo(component.Name, runtime));
-                if (toolPid <= 0) return "toolFailed";
-                starting[game.Key] = (path, Now + 45000);
-                return "toolStarting";
+                var request = tool.StartInfo(component.Name, runtime);
+                if (!PrepareHdr(options, check, out var hdr)) return "hdrUnavailable";
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    int toolPid = starter.Start(request);
+                    if (toolPid <= 0) return "toolFailed";
+                    starting[game.Key] = (path, Now + 45000);
+                    // Starting the helper is not proof that the game started.
+                    // Capture only this attempt so a late cancellation cannot
+                    // roll back a subsequent launch or another game's settings.
+                    if (hdr != null)
+                    {
+                        pendingGenshinHdr = (hdr, token.Register(static state => ((GenshinHdr)state!).Dispose(), hdr));
+                        hdr = null;
+                    }
+                    return "toolStarting";
+                }
+                finally { hdr?.Dispose(); }
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "cancelled"; }
             catch (FrameIntegrityException e) { return e.Unexpected ? "toolUnexpected" : "toolIntegrity"; }
@@ -586,13 +629,34 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
             }
             token.ThrowIfCancellationRequested();
             if (!check.PathStillMatches) return "changed";
-            int pid = starter.Start(request);
-            if (pid <= 0) return "startFailed";
-            tracked[game.Key] = pid;
-            rollback = false;
-            return "started";
+            if (!PrepareHdr(options, check, out var hdr)) return "hdrUnavailable";
+            using (hdr)
+            {
+                token.ThrowIfCancellationRequested();
+                int pid = starter.Start(request);
+                if (pid <= 0) return "startFailed";
+                tracked[game.Key] = pid;
+                rollback = false;
+                hdr?.Commit();
+                return "started";
+            }
         }
         finally { if (rollback) RecoverGraphicsIfIdle(); }
+    }
+
+    private string CloseGame(Product game, CancellationToken token)
+    {
+        var key = game.Key;
+        if (!initialized || starting.ContainsKey(key) || rescanAfterExit.Contains(key)) return "closeUnavailable";
+        if (!tracked.TryGetValue(key, out int pid)) return "alreadyClosed";
+        var previous = installed[key];
+        if (pid <= 0 || !previous.Ready || closeWindow == null) return "closeUnavailable";
+        // Never transfer this action to a new registration, channel or successor PID.
+        // Only the existing process monitor can confirm exit and release the channel.
+        using var check = OpenChannel(game, previous.Channel);
+        if (!check.Item.Matches(previous) || !check.PathStillMatches) return "closeUnavailable";
+        token.ThrowIfCancellationRequested();
+        return closeWindow(game, pid, check.Item.Path!, token) ? "closeRequested" : "closeUnavailable";
     }
 
     private string FocusGame(Product game, CancellationToken token)
@@ -660,12 +724,12 @@ internal sealed class GameService(IInstallSource source, IProgramStarter starter
                 && GameProcesses.Alive(gamePid, request.Path))
             {
                 tracked[key] = gamePid;
-                starting.Remove(key);
+                FinishStarting(key, observed:true);
                 changed = true;
             }
             else if (Now >= request.Until)
             {
-                starting.Remove(key);
+                FinishStarting(key, observed:false);
                 timeout = key;
             }
         }

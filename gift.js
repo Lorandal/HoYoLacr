@@ -6,8 +6,9 @@
  const opened=()=>panel==='gifts'&&game!=='';
  const displayCode=code=>code.replace(/[a-z]/g,c=>c.toUpperCase());
  const live=(row,now=Date.now())=>row.expires===null||row.expires>now;
+ const retained=(row,now)=>row.hideAt==null||row.hideAt>now;
  function visible(now){
-   const rows=feed?.items||[];
+   const rows=(feed?.items||[]).filter(row=>retained(row,now));
    return rows.filter(r=>live(r,now)).concat(rows.filter(r=>!live(r,now)).sort((a,b)=>b.expires-a.expires));
  }
  const pad=n=>String(n).padStart(2,'0');
@@ -220,10 +221,19 @@
  function expire(){
    clearTimeout(expiryTimer);
    if(!opened()||!feed)return;
-   const now=Date.now(),rows=feed.items;
-   if(layer.querySelectorAll('.giftLine.expired').length!==rows.filter(r=>!live(r,now)).length||
+   const now=Date.now(),rows=feed.items.filter(row=>retained(row,now));
+   if(rows.length!==feed.items.length){
+     feed.items=rows;
+     if(feedback&&!rows.some(row=>row.id===feedback.id))feedback=null;
+   }
+   if(layer.querySelectorAll('.giftLine').length!==rows.length||
+      layer.querySelectorAll('.giftLine.expired').length!==rows.filter(r=>!live(r,now)).length||
       layer.querySelectorAll('.giftMeta .ending').length!==rows.filter(r=>near(r,now)).length)paint();
-   const next=Math.min(...rows.filter(r=>r.expires!==null&&live(r,now)).map(r=>r.expires));
+   let next=Infinity;
+   for(const row of rows){
+     if(row.expires===null)continue;
+     next=Math.min(next,live(row,now)?row.expires:row.hideAt??Infinity);
+   }
    if(Number.isFinite(next))expiryTimer=setTimeout(expire,Math.min(2147483647,Math.max(1,next-now)));
  }
  function finish(result){
@@ -239,6 +249,8 @@
    for(const item of data.items){
      if(!item||typeof item.code!=='string'||!item.code.trim()||seen.has(displayCode(item.code))||
        (item.expires!==null&&(!Number.isSafeInteger(item.expires)||item.expires<=0||item.expires>253402271999999)))continue;
+     if(item.hideAt!=null&&(!Number.isSafeInteger(item.hideAt)||item.expires===null||item.hideAt<=item.expires))continue;
+     if(!retained(item,Date.now()))continue;
      seen.add(displayCode(item.code));
      items.push({...item,id:data.serial+'-'+items.length});
    }
@@ -272,10 +284,10 @@
    game='';feed=null;pending=0;feedback=null;sync();
  }
  async function copy(id){
+   expire();
    const row=feed?.items.find(r=>r.id===id);
    if(!row||feedback?.state==='writing')return;
    const attempt=feedback={id,code:row.code,state:'writing'};
-   if(!live(row))expire();
    const control=layer.querySelector('[data-do="giftCopy:'+id+'"]');
    control.textContent='复制中';
    control.setAttribute('aria-label','复制中 '+displayCode(row.code));
@@ -283,6 +295,7 @@
      await navigator.clipboard.writeText(row.code);
      attempt.state='done';
    }catch{attempt.state='failed'}
+   expire();
    if(feedback!==attempt||!opened())return;
    paint();
    if(attempt.state==='failed'){

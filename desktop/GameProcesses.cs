@@ -88,11 +88,19 @@ internal static class GameProcesses
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool PostMessageW(nint window, uint message, nuint wParam, nint lParam);
+    [DllImport("user32.dll")]
     private static extern bool IsIconic(nint window);
     [DllImport("user32.dll")]
     private static extern bool ShowWindowAsync(nint window, int command);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint window);
+
+    private static bool OwnsWindow(int pid, string file, nint window) =>
+        window != 0 && IsWindowVisible(window) && GetWindowThreadProcessId(window, out uint owner) != 0 &&
+        owner == (uint)pid && Alive(pid, file);
 
     // Only the verified game's own visible main window; never match by title.
     internal static bool TryFocus(int pid, string file)
@@ -102,9 +110,7 @@ internal static class GameProcesses
         {
             using var process = Process.GetProcessById(pid);
             nint window = process.MainWindowHandle;
-            bool Owned() => window != 0 && IsWindowVisible(window) &&
-                GetWindowThreadProcessId(window, out uint owner) != 0 && owner == (uint)pid && Alive(pid, file);
-            return ActivateWindow(Owned, () => IsIconic(window),
+            return ActivateWindow(() => OwnsWindow(pid, file, window), () => IsIconic(window),
                 () => ShowWindowAsync(window, 9 /* SW_RESTORE */), () => SetForegroundWindow(window));
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
@@ -119,6 +125,41 @@ internal static class GameProcesses
         if (minimized() && (!owned() || !restore())) return false;
         return owned() && activate();
     }
+
+    internal static bool TryRequestClose(Product game, int pid, string file, CancellationToken token)
+    {
+        if (pid <= 0 || pid == Environment.ProcessId) return false;
+        try
+        {
+            using var owner = OpenProcess(0x1000, false, (uint)pid);
+            if (owner.IsInvalid || !Alive(pid, file)) return false;
+            using var process = Process.GetProcessById(pid);
+            nint window = process.MainWindowHandle;
+            if (!OwnsWindow(pid, file, window)) return false;
+
+            // Names can veto an ambiguous action, never choose the target. Include
+            // alternate executable names from other regions of the same title.
+            var candidates = new List<int>();
+            foreach (var exe in Product.Catalog.Where(p => p.Key == game.Key).Select(p => p.Exe)
+                         .Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var instances = Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(exe));
+                try { candidates.AddRange(instances.Select(p => p.Id)); }
+                finally { foreach (var instance in instances) instance.Dispose(); }
+            }
+            return RequestCloseWindow(pid, candidates,
+                () => GetExitCodeProcess(owner, out uint status) && status == 259 &&
+                    IsWindowEnabled(window) && OwnsWindow(pid, file, window) && !token.IsCancellationRequested,
+                () => PostMessageW(window, 0x0010 /* WM_CLOSE */, 0, 0));
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool RequestCloseWindow(int pid, IReadOnlyList<int> candidates, Func<bool> verified, Func<bool> send) =>
+        candidates.Count == 1 && candidates[0] == pid && verified() && send();
 
     internal static Dictionary<string, int> Find(params string[] paths) => FindCore(paths,out _);
 

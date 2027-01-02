@@ -29,8 +29,21 @@ internal sealed partial class GiftCodes
         _=>[]
     };
 
-    // Only follow one extra page, only for the two busy publishers, and only if
-    // the cursor matches the final post we actually received from that account.
+    private const string Bh3Assistant="73565430";
+    // A birthday gift can expire a month after publication. The extra lookback
+    // is only for dated history, never for rediscovering undated active codes.
+    private static TimeSpan BirthdayLookback=>SourceLookback+TimeSpan.FromDays(32);
+
+    private static bool OfficialPost(JsonElement row,string publisher,int gid,int forum)
+    {
+        var post=row.At("post");
+        var author=row.At("user");
+        return post.Str("uid")==publisher&&author.Str("uid")==publisher&&author.At("certification").Num("type")==1&&
+            post.At("post_status").Yes("is_official")&&post.Num("game_id")==gid&&post.Num("f_forum_id")==forum&&
+            post.Num("is_deleted")==0&&post.At("is_missing").ValueKind==JsonValueKind.False;
+    }
+
+    // Follow at most one extra page when the cursor matches the final post.
     private static async Task<JsonElement[]> AuthorPosts(string publisher,string board,DateTimeOffset now,
         Func<string,CancellationToken,Task<string>> get,CancellationToken ct)
     {
@@ -47,44 +60,53 @@ internal sealed partial class GiftCodes
         }
         var page=await Page(board is "10" or "1"?"":"0").ConfigureAwait(false);
         var rows=page.ArrayOf("list").Take(50).ToArray();
-        if(publisher is not ("75276539" or "378227988")||rows.Length!=50||page.At("is_last").ValueKind!=JsonValueKind.False)
+        if(publisher is not ("75276539" or "378227988" or Bh3Assistant)||rows.Length!=50||page.At("is_last").ValueKind!=JsonValueKind.False)
             return rows;
+        if(publisher==Bh3Assistant&&!OfficialPost(rows[^1],publisher,1,6))return rows;
         var tail=rows[^1].At("post");
         var offset=page.Str("next_offset");
+        var lookback=publisher==Bh3Assistant?BirthdayLookback:SourceLookback;
         if(tail.Str("uid")!=publisher||tail.Str("game_id")!=board||tail.Str("post_id")!=offset
             ||offset.Length is <8 or >17||offset[0]=='0'||!offset.All(char.IsAsciiDigit)
-            ||!long.TryParse(tail.Str("created_at"),out var date)||date<(now-HistoryAge).ToUnixTimeSeconds()
+            ||!long.TryParse(tail.Str("created_at"),out var date)||date<(now-lookback).ToUnixTimeSeconds()
             ||date>now.ToUnixTimeSeconds())return rows;
         if(board=="2"&&rows.Any(item=>Preview.IsAnnouncement(item.At("post"),publisher,board)))return rows;
         var second=await Page(offset).ConfigureAwait(false);
         return [..rows,..second.ArrayOf("list").Take(50)];
     }
 
-    internal static async Task<List<GiftCode>> Posts(string game,Func<string,CancellationToken,Task<string>> get,
-        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)
+    internal static Task<List<GiftCode>> Posts(string game,Func<string,CancellationToken,Task<string>> get,
+        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)=>
+        ReadPosts(game,get,now,ct,retainEnds,assistant:false);
+
+    internal static Task<List<GiftCode>> AssistantPosts(string game,Func<string,CancellationToken,Task<string>> get,
+        DateTimeOffset now,CancellationToken ct,bool retainEnds=false)=>
+        ReadPosts(game,get,now,ct,retainEnds,assistant:true);
+
+    private static async Task<List<GiftCode>> ReadPosts(string game,Func<string,CancellationToken,Task<string>> get,
+        DateTimeOffset now,CancellationToken ct,bool retainEnds,bool assistant)
     {
         ct.ThrowIfCancellationRequested();
         // The selected game fixes both the publisher and the forum.
-        var (publisher,gid,forum)=game switch
+        var (publisher,gid,forum)=(game,assistant) switch
         {
-            "bh3"=>("73565533",1,6), "hyg"=>("378227988",10,949), _=>("",0,0)
+            ("bh3",true)=>(Bh3Assistant,1,6), ("bh3",false)=>("73565533",1,6),
+            ("hyg",false)=>("378227988",10,949), _=>("",0,0)
         };
         if(gid==0)return [];
+        var lookback=assistant&&retainEnds?BirthdayLookback:SourceLookback;
         var list=await AuthorPosts(publisher,gid.ToString(System.Globalization.CultureInfo.InvariantCulture),now,get,ct).ConfigureAwait(false);
         List<GiftCode> gifts=[];
         foreach(var row in list)
         {
             ct.ThrowIfCancellationRequested();
             var post=row.At("post");
-            var author=row.At("user");
             if(post.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("米游社公告列表格式异常。");
             var id=post.Str("post_id");
-            if(post.Str("uid")!=publisher||author.Str("uid")!=publisher||author.At("certification").Num("type")!=1||
-                !post.At("post_status").Yes("is_official")||post.Num("game_id")!=gid||post.Num("f_forum_id")!=forum||
-                post.Num("is_deleted")!=0||post.At("is_missing").ValueKind!=JsonValueKind.False||
+            if(!OfficialPost(row,publisher,gid,forum)||
                 id.Length is <1 or >17||id[0]=='0'||!id.All(char.IsAsciiDigit)||
                 !long.TryParse(post.Str("created_at"),out long date)||date>now.ToUnixTimeSeconds()||
-                date<(now-HistoryAge).ToUnixTimeSeconds()&&!(game=="hyg"&&id=="79270201"&&PlanetLaunch.expires>now-HistoryAge))continue;
+                date<(now-lookback).ToUnixTimeSeconds()&&!(game=="hyg"&&id=="79270201"&&PlanetLaunch.expires>now-SourceLookback))continue;
 
             // content is a short summary. Only the author's text inserts carry the full code and the correct deadline.
             var rich=post.Str("structured_content");
@@ -93,7 +115,16 @@ internal sealed partial class GiftCodes
             try{text=Announcements.Body(rich);}
             catch(JsonException e){throw new InvalidDataException("米游社公告正文格式异常。",e);}
             var created=DateTimeOffset.FromUnixTimeSeconds(date).ToOffset(ChinaOffset);
-            if(Announcements.Extract(game,id,post.Str("subject"),text,created,now) is {} gift)gifts.Add(gift);
+            string title=post.Str("subject");
+            if(assistant&&(title.Contains("私信")||text.Contains("私信")))continue;
+            if(Announcements.Extract(game,id,title,text,created,now) is not {} gift)continue;
+            if(assistant)
+            {
+                if(gift.expires<=created||gift.expires<=now-SourceLookback)continue;
+                if(created<now-SourceLookback&&(gift.expires==null||gift.expires>now||gift.dateOnly))continue;
+                gift=gift with{source="爱酱小跟班"};
+            }
+            gifts.Add(gift);
         }
         ct.ThrowIfCancellationRequested();
         return DistinctCodes(gifts,now,retainEnds);

@@ -81,7 +81,7 @@ internal sealed partial class GiftCodes
         if(start>now||live.Num("remain")>0)return [];
         var end=Preview.Deadline(index.At("template"),start)
             ??Preview.RecapDeadline(await OfficialPosts().ConfigureAwait(false),game,board,author,live.Str("title"),start,now);
-        if(end.From>now||end.End<=now&&(!retainEnds||end.End<=now-HistoryAge))return [];
+        if(end.From>now||end.End<=now&&(!retainEnds||end.End<=now-SourceLookback))return [];
         string version=live.Str("code_ver");
         if(!Regex.IsMatch(version,@"\A[a-zA-Z0-9._-]{1,80}\z"))throw new InvalidDataException();
         var data=await Read($"https://api-takumi-static.mihoyo.com/event/miyolive/refreshCode?version={version}&time={now.ToUnixTimeSeconds()}",
@@ -201,7 +201,7 @@ internal sealed partial class GiftCodes
             foreach(var group in Recaps(posts,game,board,author,now).GroupBy(r=>r.Version))
             {
                 var end=group.First().Deadline;
-                if(end.From>now||end.End<=now&&(!history||game!="hkrpg"||end.End<=now-HistoryAge))continue;
+                if(end.From>now||end.End<=now&&(!history||game!="hkrpg"||end.End<=now-SourceLookback))continue;
                 var codes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if(game=="hkrpg")
                 {
@@ -227,7 +227,7 @@ internal sealed partial class GiftCodes
         {
             // Bind missing deadlines to the broadcast day. Standalone Star Rail
             // summaries also provide dated codes for the normal history window.
-            var earliest=(start?.AddDays(-1)??now-(game=="hkrpg"?HistoryAge:Retain)).ToUnixTimeSeconds();
+            var earliest=(start?.AddDays(-1)??now-(game=="hkrpg"?SourceLookback:Retain)).ToUnixTimeSeconds();
             var latest=Math.Min(now.ToUnixTimeSeconds(),start?.AddDays(1).ToUnixTimeSeconds()??long.MaxValue);
             foreach(var item in feed)
             {

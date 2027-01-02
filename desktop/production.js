@@ -42,7 +42,26 @@
 
   const optKey='lacr.launch.options.v1';
   const fields=['fps','dx12'];
-  let keepHdr=true,fpsMobile=false;
+  let fpsMobile=false;
+  const sizes=['1280x720','1600x900','1920x1080','2560x1440','3840x2160'];
+  const windows={default:'跟随游戏',window:'窗口',borderless:'无边框',fullscreen:'全屏'};
+  const hdrModes={auto:'跟随游戏',on:'开启',off:'关闭'};
+  const validWidth=n=>Number.isInteger(n)&&n>=640&&n<=7680;
+  const validHeight=n=>Number.isInteger(n)&&n>=360&&n<=4320;
+  const known=(choices,id)=>typeof id==='string'&&Object.hasOwn(choices,id);
+  function readDisplay(g,saved){
+    const value=saved?.display;
+    const pair=validWidth(value?.width)&&validHeight(value?.height);
+    const legacy=g==='hk4e'&&saved?.fps===true&&saved.keepHdr===true&&!Object.hasOwn(saved,'display');
+    return {
+      width:pair?value.width:0,height:pair?value.height:0,
+      custom:pair&&(value.custom===true||!sizes.includes(value.width+'x'+value.height)),
+      mode:known(windows,value?.mode)?value.mode:'default',
+      hdr:legacy?'on':g==='hk4e'&&known(hdrModes,value?.hdr)?value.hdr:'auto'
+    };
+  }
+  const display=Object.fromEntries(order.map(g=>[g,readDisplay(g)]));
+  let displayDraft=null;
   const frameApps={hk4e:'Genshin FPS Unlocker 3.6.1',hyg:'PetitPlanet FPS Unlocker 1.2.1'};
   let consent=null,failedLaunch=null,railRecovery='';
   const railMessage=()=>railRecovery==='unknown'?'无法确认星铁是否已退出，已暂停调整帧率。请退出游戏后重新识别。':
@@ -142,6 +161,7 @@
   }
   layer.addEventListener('change',e=>{
     const field=e.target;
+    if(field.dataset?.do==='resolution')return changeResolution(e);
     if(field.dataset?.do!=='betterGiDelay'||(!e.isTrusted&&!window.lacrDesktop.inspect)||
        panel!=='options'||!withBetterGi(state.g)||bgiBusy)return;
     const n=field.valueAsNumber;
@@ -195,7 +215,7 @@
   }
   try {
     const saved=JSON.parse(localStorage.getItem(optKey)||'{}');
-    keepHdr=saved.hk4e?.keepHdr!==false;
+    for(const id of order)display[id]=readDisplay(id,saved?.[id]);
     for(const k of fields)for(const id of order)if(games[id][k]&&saved[id]?.[k]===true)state[k].add(id);
     for(const id of order)if(games[id].fps&&saved[id]&&validFpsTarget(id,saved[id].fpsTarget))state.fpsTarget[id]=saved[id].fpsTarget;
     // Only the explicit, FPS-specific choice can enable this setting.
@@ -206,7 +226,7 @@
   catch { state.masked=true }
   function saveOptions(){
     const value=Object.fromEntries(order.map(id=>[id,Object.fromEntries(fields.map(k=>[k,!!games[id][k]&&state[k].has(id)]))]));
-    value.hk4e.keepHdr=keepHdr;
+    for(const id of order)value[id].display=display[id];
     for(const id of order)if(games[id].fps)value[id].fpsTarget=fpsTarget(id);
     value.hk4e.fpsMobile=value.hk4e.fps&&fpsMobile;
     try{localStorage.setItem(optKey,JSON.stringify(value))}catch{notify('本次更改只在当前窗口有效')}
@@ -219,8 +239,7 @@
     saveOptions();
     render();
   }
-  const showHdr=g=>g==='hk4e'&&supported(g,'fps')&&state.fps.has(g);
-  const showFpsMobile=g=>showHdr(g)&&supported(g,'fpsMobile');
+  const showFpsMobile=g=>g==='hk4e'&&supported(g,'fps')&&state.fps.has(g)&&supported(g,'fpsMobile');
   const useFpsMobile=g=>showFpsMobile(g)&&fpsMobile;
   const enabled=g=>fields.find(k=>supported(g,k)&&state[k].has(g));
   function optionRows(g,ok){
@@ -232,7 +251,6 @@
       s.running.has(g)?(Number.isInteger(displayFps)?'帧率设置为 '+displayFps+' 帧，实际帧率可能不同。':'无法读取游戏帧率设置。'):
       '需将画质设为「自定义」。退出游戏后恢复原帧率。';
     return (a.fps?fpsOptions(g,canFps&&s.fps.has(g),fpsInfo,off||!canFps||s.pending.has(g)):'')+
-      (showHdr(g)?toggle('keepHdr','保持 HDR 开启',keepHdr,'关闭后，解帧工具不再改动游戏的 HDR 设置，也不会强制关闭 HDR。',off||s.pending.has(g)):'')+
       (showFpsMobile(g)?toggle('fpsMobile','移动端按钮',fpsMobile,'',off||busy):'')+
       (a.dx12?toggle('dx12','使用 DX12 启动',s.dx12.has(g),'',off||s.pending.has(g)||!supported(g,'dx12'))+
       row('dxHelp','DX12 效果说明','','info'):'');
@@ -253,10 +271,6 @@
   function switchOption(k){
     const g=state.g;
     if(entry(g).status!=='ready'||task||state.pending.has(g)||panel!=='options')return;
-    if(k==='keepHdr'){
-      if(showHdr(g)){keepHdr=!keepHdr;saveOptions();refresh()}
-      return;
-    }
     if(k==='fpsMobile'){
       if(!showFpsMobile(g)||state.running.has(g))return;
       if(!fpsMobile){consent={g,k};show('warning');return}
@@ -270,11 +284,20 @@
 
   function headerControl(){return ''}
 
+  // Keep unavailable settings for later without sending them to the game.
+  const canDisplay=g=>g!=='hyg'||enabled(g)==='fps';
+  const canSize=g=>g!=='hyg'||canDisplay(g)&&['window','borderless'].includes(display[g].mode);
+  function displaySuffix(g){
+    if(!canDisplay(g))return '';
+    const {width,height,mode,hdr}=display[g];
+    const size=width&&canSize(g)?width+'x'+height:'0x0';
+    return size==='0x0'&&mode==='default'&&hdr==='auto'?'':':display:'+size+':'+mode+':'+hdr;
+  }
   function playLabel(g){
     if(!initialized||rechecking()||entry(g).status==='checking')return '识别中';
     if(state.pending.has(g)||task.startsWith('play:'+g))return '正在启动';
     if(state.running.has(g))return '切回游戏';
-    return entry(g).status==='ready'?(enabled(g)?'增强启动':withBetterGi(g)?'联动启动':'开始游戏'):entry(g).status==='update'?'前往更新':'定位游戏'
+    return entry(g).status==='ready'?(enabled(g)?'增强启动':withBetterGi(g)?'联动启动':displaySuffix(g)?'按设置启动':'开始游戏'):entry(g).status==='update'?'前往更新':'定位游戏'
   }
   function playDisabled(g){
     return !order.includes(g)||!initialized||!!task||state.pending.has(g)||entry(g).status==='checking'
@@ -282,11 +305,15 @@
 
   function playAttributes(g){
     const label=playLabel(g),parts=[];
-    if(label==='增强启动'||label==='联动启动'){
+    if(label==='增强启动'||label==='联动启动'||label==='按设置启动'){
       const mode=enabled(g);
       if(mode)parts.push(mode==='fps'?fpsTarget(g)+' 帧':'DX12');
       if(useFpsMobile(g))parts.push('触屏');
       if(withBetterGi(g))parts.push('联启 BetterGI');
+      const d=display[g];
+      if(d.width&&canSize(g))parts.push(d.width+' × '+d.height);
+      if(canDisplay(g)&&d.mode!=='default')parts.push(windows[d.mode]);
+      if(d.hdr!=='auto')parts.push('游戏 HDR '+hdrModes[d.hdr]);
     }
     const name=games[g].name+(active(entry(g))?' · '+channelLabel(g):'');
     const desc=esc([label,name,...parts].join(' · '));
@@ -350,8 +377,81 @@
   const folderLocked=g=>playDisabled(g)||state.running.has(g);
   const hypButton=g=>button('useHypFolder:'+g,hypLabel,'historyPaste',folderLocked(g)?'disabled':'');
 
-  const channelLocked=g=>folderLocked(g)||g==='hk4e'&&!!bgiBusy&&!['bgi:state','bgi:discover'].includes(bgiBusy)||
+  const companionBusy=g=>g==='hk4e'&&!!bgiBusy&&!['bgi:state','bgi:discover'].includes(bgiBusy)||
     !!touchState[g]?.busy&&touchState[g].busy!=='state';
+  const channelLocked=g=>folderLocked(g)||companionBusy(g);
+  const runningActionDisabled=g=>playDisabled(g)||!state.running.has(g)||entry(g).status!=='ready'||companionBusy(g);
+  const displayLocked=g=>entry(g).status!=='ready'||channelLocked(g)||!canDisplay(g);
+  const displayError='宽度需为 640–7680 的整数，高度需为 360–4320 的整数。';
+  const textWidth=value=>/^[1-9]\d{2,3}$/.test(value)&&validWidth(+value);
+  const textHeight=value=>/^[1-9]\d{2,3}$/.test(value)&&validHeight(+value);
+  function discardDisplayDraft(){displayDraft=null}
+  function invalidSize(g){
+    return displayDraft?.game===g&&displayDraft.channel===channelOf(g)&&display[g].custom&&canSize(g);
+  }
+  function changeResolution(e){
+    const g=state.g,field=e.target,choice=field.value,d=display[g];
+    if(!e.isTrusted&&!window.lacrDesktop.inspect||panel!=='options'||displayLocked(g)||!canSize(g)||
+      field.closest('.displayPanel')?.dataset.game!==g)return;
+    if(choice==='custom'){
+      d.custom=true;
+      if(!d.width){d.width=1920;d.height=1080}
+    }else{
+      if(choice!=='default'&&!sizes.includes(choice))return;
+      [d.width,d.height]=(choice==='default'?'0x0':choice).split('x').map(Number);
+      d.custom=false;
+    }
+    discardDisplayDraft();saveOptions();refresh();
+  }
+  layer.addEventListener('input',e=>{
+    const field=e.target,g=state.g;
+    if(!['displayWidth','displayHeight'].includes(field.dataset?.do)||!e.isTrusted&&!window.lacrDesktop.inspect||
+       panel!=='options'||displayLocked(g)||!canSize(g)||!display[g].custom)return;
+    const box=field.closest('.displayPanel');
+    if(box?.dataset.game!==g)return;
+    const width=box.querySelector('[data-do=displayWidth]'),height=box.querySelector('[data-do=displayHeight]');
+    const badWidth=!textWidth(width.value),badHeight=!textHeight(height.value);
+    width.setAttribute('aria-invalid',badWidth);height.setAttribute('aria-invalid',badHeight);
+    box.querySelector('.sizeError').hidden=!(badWidth||badHeight);
+    const launch=layer.querySelector('[data-do=playConfigured]');
+    if(launch)launch.disabled=badWidth||badHeight;
+    if(badWidth||badHeight){
+      displayDraft={game:g,channel:channelOf(g),width:width.value,height:height.value};
+      return;
+    }
+    discardDisplayDraft();
+    display[g].width=+width.value;display[g].height=+height.value;
+    saveOptions();render();
+  });
+  function displayOptions(g){
+    const d=display[g],locked=displayLocked(g)?'disabled':'';
+    if(!invalidSize(g)||state.running.has(g)||entry(g).status!=='ready')discardDisplayDraft();
+    if(!canDisplay(g))return group('启动显示','<p class="sectionNote displayReason">请在国服开启最大帧率后设置窗口模式和分辨率。</p>');
+    const frameTool=frameApps[g]&&enabled(g)==='fps';
+    const options=(key,label,values,current)=>
+      '<div class="displayLine"><span>'+label+'</span><div class="displayChoices" role="group" aria-label="'+label+'">'+
+      Object.entries(values).map(([id,text])=>button(key+':'+id,text,current===id?'on':'',
+        'aria-pressed="'+(current===id)+'" '+locked)).join('')+'</div></div>';
+    const selected=d.custom?'custom':d.width?d.width+'x'+d.height:'default';
+    const field=(id,label,value,valid)=>'<label>'+label+'<input type="text" inputmode="numeric" autocomplete="off" '+
+      'data-do="'+id+'" value="'+esc(value)+'" aria-invalid="'+!valid(value)+'" aria-describedby="sizeError" '+locked+'></label>';
+    const size=displayDraft||d;
+    const resolution='<label class="displayLine"><span>分辨率</span><span class="displaySelect">'+
+      '<select aria-label="分辨率" data-do="resolution" '+locked+'>'+
+      ['default',...sizes,'custom'].map(id=>'<option value="'+id+'"'+(id===selected?' selected':'')+'>'+
+        (id==='default'?'跟随游戏':id==='custom'?'自定义':id.replace('x',' × '))+'</option>').join('')+
+      '</select>'+icon('down',16)+'</span></label>'+
+      (d.custom?'<div class="sizeFields">'+field('displayWidth','宽度',size.width,textWidth)+'×'+field('displayHeight','高度',size.height,textHeight)+
+       '</div><p class="sectionNote sizeError" role="status" id="sizeError" '+(displayDraft?'':'hidden')+'>'+displayError+'</p>':'');
+    return group('启动显示','<div class="displayPanel" data-game="'+g+'">'+
+      options('windowMode','窗口模式',frameTool?{...windows,default:'默认'}:windows,d.mode)+
+      (frameTool&&d.mode==='default'?'<p class="sectionNote">帧率组件默认使用全屏。</p>':'')+
+      (canSize(g)?resolution:'<p class="sectionNote">选择窗口或无边框后可设置分辨率。</p>')+
+      (g==='hyg'&&canSize(g)?'<p class="sectionNote">'+(!d.width?'建议指定分辨率，以免游戏覆盖窗口设置。':'')+
+        '首次使用请先正常进入游戏。组件退出时会恢复旧设置，本次游戏内的设置改动可能丢失。</p>':'')+
+      (g==='hk4e'?options('gameHdr','游戏 HDR',hdrModes,d.hdr)+
+        '<p class="sectionNote">只改游戏设置，退出后保留。需先在 Windows 中开启 HDR。</p>':'')+'</div>');
+  }
   function channelControls(g){
     const available=choices(g),busy=task.startsWith('selectChannel:'+g+':');
     const error=channelFailure?.key===g?channelFailure.message:'';
@@ -377,6 +477,7 @@
       item.status==='update'?'请在米哈游启动器中更新至 '+item.latest+'。':
       item.status==='missing'?'':folderErrors[item.failure]||'无法核验游戏目录。请重新选择正式服目录，或在米哈游启动器中修复游戏。';
     const locked=folderLocked(g);
+    const runningAttrs=runningActionDisabled(g)?'disabled':'';
     const choose=cn?button('chooseFolder:'+g,ok?'更改位置':'选择目录','textBtn',locked?'disabled':''):'';
     const hyp=cn?row('useHypFolder:'+g,hypLabel,'','reload',null,locked?'disabled':''):'';
     const location=ok?
@@ -389,6 +490,7 @@
     return title('启动设置')+`<div class="introRow">${gameImg(g)}<div><b>${G.name}</b><small>${active(item)?channelLabel(g)+'　':''}${summary}</small></div></div>`+
       channelControls(g)+
       recovery+(enhancements?group('启动增强',enhancements):'')+
+      displayOptions(g)+
       (cn&&g==='hk4e'?betterGiOptions(ok):'')+
       (hasZzzLink()?zzzOptions():'')+
       group('游戏管理',location+
@@ -399,9 +501,12 @@
         (recovery||channelFailure?.key===g&&channelFailure.rescan?'':row('rescan','重新识别',rechecking()?'正在识别':'','reload',null,task?'disabled':'')))+
       (window.lacrPublic?.wallOptions(g)||'')+
       (note?`<p class="sectionNote nativeNote">${note}</p>`:'')+
-      (ok&&(enabled(g)||withBetterGi(g))?'<div class="panelFoot launchActions">'+
-        button('plain','本次普通启动','secondary',(locked?'disabled ':'')+'title="本次跳过启动增强'+(withBetterGi(g)?'和 BetterGI 联启':'')+'，保留开关设置"')+
-        button('playConfigured',s.running.has(g)?'游戏运行中':'按当前设置启动','primary',locked?'disabled':'')+'</div>':'');
+      (ok&&s.running.has(g)?'<div class="panelFoot launchActions">'+
+        button('closeGame:'+g,'关闭游戏','secondary closeGame',runningAttrs)+
+        button('focusGame:'+g,'返回游戏界面','primary',runningAttrs)+'</div>':
+      ok&&(enabled(g)||withBetterGi(g)||displaySuffix(g))?'<div class="panelFoot launchActions">'+
+        button('plain','本次普通启动','secondary',(locked?'disabled ':'')+'title="本次跳过启动显示、启动增强'+(withBetterGi(g)?'和 BetterGI 联启':'')+'，保留开关设置"')+
+        button('playConfigured','按当前设置启动','primary',locked||invalidSize(g)?'disabled':'')+'</div>':'');
   }
 
   function preferences(){
@@ -449,7 +554,7 @@
     switch(type){
       case 'warning':return warning();
       case 'launchFailure':return failedLaunch&&dim(games[failedLaunch.key].name+'启动失败',
-        esc(failedLaunch.message)+'<br><br>本次普通启动将跳过所有增强和联启，保留原设置。',
+        esc(failedLaunch.message)+'<br><br>本次普通启动将跳过启动显示、启动增强和联启，保留原设置。',
         pair('dismiss','取消','plainGame:'+failedLaunch.key,'本次普通启动',!!task),'info');
       case 'betterGiConsent':return betterGiConsent();
       case 'zzzConsent':return zzzConsent();
@@ -474,7 +579,7 @@
       case 'licenses':return title('开源许可','demo')+'<div class="card"><pre class="licenseText">'+esc((meta?.dataset.licenses||'')+miuixLicense)+'</pre></div>';
       case 'demo':return dim('<span class="buildTitle">HOYO LACR+ '+version+'</span>',
         (stamp?'<span class="buildText">'+stamp+'</span><br><br>':'')+
-        '支持国服、B 服和国际服。识别到多个区服后，可在「启动设置」中切换。B 服和国际服仅支持普通启动。<br>长按游戏图标可拖动排序，按 F5 可重新识别游戏。',pair('licenses','开源许可','dismiss','知道了'),'info');
+        '支持国服、B 服和国际服。识别到多个区服后，可在「启动设置」中切换。各区服均可设置启动显示。启动增强仅限国服。<br>长按游戏图标可拖动排序，按 F5 可重新识别游戏。',pair('licenses','开源许可','dismiss','知道了'),'info');
       default:return null;
     }
   }
@@ -508,19 +613,37 @@
     if(state.running.has(g)){send('focus:'+g);return}
     if(entry(g).status==='update'){openOfficial();return}
     if(entry(g).status!=='ready'){locateGame(g);return}
+    if(!plain&&invalidSize(g)){
+      layer.querySelector('.sizeFields [aria-invalid=true]')?.focus();return;
+    }
     let selected=plain?'':enabled(g);
     if(selected==='fps'){
       const mobile=useFpsMobile(g),target=fpsTarget(g);
       if(mobile)selected='fpsMobile';
-      if(g==='hk4e'&&!keepHdr)selected+='NoHdr';
+      // The independent HDR preference owns writes, never the frame tool.
+      if(g==='hk4e')selected+='NoHdr';
       if(mobile||target!==120)selected+=':'+target;
     }
     if(!plain&&g==='hk4e'&&isChina(g)&&bgiBusy&&bgiBusy!=='bgi:discover'){notify('正在确认 BetterGI 设置，请稍后再试');return}
-    send('play:'+g+(selected?':'+selected:'')+(!plain&&withBetterGi(g)?':bgi':''))
+    send('play:'+g+(selected?':'+selected:'')+(!plain&&withBetterGi(g)?':bgi':'')+(plain?'':displaySuffix(g)))
   }
   function action(a,value,trusted){
     // Once Windows has the request, returning to Play cannot cancel it.
     if(panel==='zzzConsent'&&touchState[state.g]?.busy==='open')return true;
+    if(a==='closeGame'||a==='focusGame'){
+      if(!trusted||panel!=='options'||value!==state.g||runningActionDisabled(value))return true;
+      if(a==='closeGame')send('closeGame:'+value);
+      else playGame(value);
+      return true;
+    }
+    if(a==='windowMode'||a==='gameHdr'){
+      const g=state.g,hdr=a==='gameHdr';
+      if(!trusted&&!window.lacrDesktop.inspect||panel!=='options'||displayLocked(g)||hdr&&g!=='hk4e'||
+         !known(hdr?hdrModes:windows,value))return true;
+      const key=hdr?'hdr':'mode';
+      if(display[g][key]!==value){display[g][key]=value;saveOptions();refresh()}
+      return true;
+    }
     if(a==='selectChannel'){
       const g=state.g,options=choices(g);
       if(trusted&&panel==='options'&&!channelLocked(g)&&options.length>1&&options.includes(value)&&value!==channelOf(g))
@@ -554,7 +677,7 @@
       return true;
     }
     if(a==='options'||a==='dismiss'){consent=null;failedLaunch=null;folderFailure=null;channelFailure=null}
-    if(fields.includes(a)||a==='keepHdr'||a==='fpsMobile'||a==='accept'){
+    if(fields.includes(a)||a==='fpsMobile'||a==='accept'){
       if(!trusted&&!window.lacrDesktop.inspect)return true;
       if(a!=='accept'){switchOption(a);return true}
       if(panel==='warning'&&consent&&consent.g===state.g&&supported(state.g,consent.k)&&entry().status==='ready'&&!task&&!state.pending.has(state.g)){
@@ -649,6 +772,19 @@
     if(data?.type!=='library'||!Array.isArray(data.games))return;
     const first=!initialized,request=task,wasPending=state.pending.has(data.key);
     const background=data.result==='running'||data.result==='toolTimeout';
+    const closing=request.startsWith('closeGame:'),focusing=request.startsWith('focus:');
+    const closeReply=['closeRequested','closeUnavailable','alreadyClosed'].includes(data.result);
+    const focusReply=['focused','focusUnavailable'].includes(data.result);
+    // A delayed window command must not overwrite another game's snapshot or unlock another action.
+    if(closeReply&&request!=='closeGame:'+data.key)return;
+    if(focusReply&&request!=='focus:'+data.key)return;
+    if(!background&&(closing||focusing)){
+      if(closing&&!closeReply)return;
+      if(focusing&&(request!=='focus:'+data.key||!focusReply&&!['changed','alreadyStarting','cancelled','notReady'].includes(data.result)))return;
+      if(!state.running.has(data.key)){
+        task='';refresh();return;
+      }
+    }
     if(switching&&!background){
       const [,g,target]=request.split(':');
       const info=data.games.find(r=>r.key===g)?.info;
@@ -703,7 +839,7 @@
     }
     initialized=true;
     if(!bgiReady&&!bgiBusy&&isChina('hk4e'))betterGiSend('state');
-    if(data.result==='running'||first)window.lacrLedger?.runningChanged();
+    if(data.result==='running'||first||closeReply&&!state.running.has(data.key))window.lacrLedger?.runningChanged();
     if(linked&&entry(data.key).status==='ready'){
       if(state.g===data.key)state.pathOpen=false;
       if(state.pane==='screenshots'&&state.shotGame===data.key)window.lacrShots?.located?.(data.key)
@@ -729,7 +865,10 @@
     }
     gameSwitch.warmGames();
     const product=games[data.key]?.name||'游戏';
+    const showCloseResult=panel==='options'&&state.g===data.key&&state.running.has(data.key);
     const messages={
+      closeRequested:showCloseResult?'已请求关闭游戏，请留意游戏内提示。':'',
+      closeUnavailable:showCloseResult?'未能关闭游戏，请切回游戏后手动退出。':'',
       folderLinked:'已关联《'+product+'》',
       folderHypLinked:'已关联米哈游启动器中的《'+product+'》',
       folderBusy:'请先退出'+product+'，再更改位置',
@@ -756,6 +895,7 @@
       notReady:'还没找到游戏，请重新选择安装目录',
       scanFailed:'识别失败，请检查官方安装记录后重试',
       graphicsPreset:'请先将星铁画质设为「自定义」并保存',
+      hdrUnavailable:'无法设置游戏 HDR。请先在游戏内保存设置，或改为跟随游戏后重试。',
       graphicsMissing:'无法读取星铁画质设置，请在游戏中保存自定义画质后重试',
       railStateUnknown:'无法确认星铁已退出，本次未启动。请退出游戏后重新识别',
       graphicsChanged:railRecovery==='failed'?'未能恢复星铁原帧率，本次未启动。请退出游戏后重新识别':'未能核实星铁的帧率设置，本次未启动。请先退出游戏再试',
@@ -780,10 +920,10 @@
     }
     const enhanced=request.startsWith('play:'+data.key+':')&&
       ['toolConflict','toolUnexpected','toolIntegrity','toolChanged','toolAccess','toolFailed',
-       'toolRuntime','toolMissing','graphicsPreset','graphicsMissing','graphicsChanged','startFailed'].includes(data.result);
+       'toolRuntime','toolMissing','graphicsPreset','graphicsMissing','graphicsChanged','hdrUnavailable','startFailed'].includes(data.result);
     if(!task&&!panel&&!(data.key==='hkrpg'&&railRecovery)&&(enhanced||wasPending&&data.result==='toolTimeout')&&order.includes(data.key)&&
        entry(data.key).status==='ready'&&!state.running.has(data.key)&&!state.pending.has(data.key)){
-      failedLaunch={key:data.key,message:messages[data.result].split('。')[0]+'。'};
+      failedLaunch={key:data.key,message:data.result==='hdrUnavailable'?messages[data.result]:messages[data.result].split('。')[0]+'。'};
       show('launchFailure')
     }
     if(railRecovery&&(data.result==='rescan'||previousRecovery!==railRecovery&&!request.startsWith('play:')&&!messages[data.result]))notify(railMessage());
@@ -791,5 +931,5 @@
     if(initialHome&&!state.available.size&&!panel)show('library');
   }
   host.addEventListener('message',e=>receive(e.data));
-  window.lacrGames={headerControl,launchButtons,playLabel,playDisabled,playAttributes,hypButton,panelFor,action,setFpsTarget,isChina,hasChina,get warningTitle(){return warningTitle()},get initialized(){return initialized},get betterGiStarts(){return bgi.starts}};
+  window.lacrGames={headerControl,launchButtons,playLabel,playDisabled,playAttributes,hypButton,panelFor,action,setFpsTarget,discardDisplayDraft,isChina,hasChina,get warningTitle(){return warningTitle()},get initialized(){return initialized},get betterGiStarts(){return bgi.starts}};
 })();

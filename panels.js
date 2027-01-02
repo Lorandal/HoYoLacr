@@ -254,6 +254,7 @@ function hide(){
  if(panel==='backgrounds')window.lacrPublic?.leaveGallery();
  if(panel==='gifts')window.lacrGifts?.close();
  if(panel==='login')window.mys?.cancelScan();
+ window.lacrGames?.discardDisplayDraft?.();
  motion.panelOut();panel='';layer.innerHTML='';window.lacrMedia?.sync();window.mys?.onPage();$('.window').inert=false;
  launchControl=null;
  if(previous)document.querySelector(previous)?.focus({preventScroll:true}); previous=null;
@@ -263,6 +264,8 @@ function refresh(panelOnly=false){
  const suspended=launchControl?.disabled&&launchControl.isConnected,focus=panelFocusSelector(suspended?launchControl:document.activeElement);
  // Delayed discovery replies can repaint this drawer between two keystrokes.
  const draft=keep==='options'&&document.activeElement?.dataset?.do==='fpsNumber'?document.activeElement:null;
+ const size=keep==='options'&&['displayWidth','displayHeight'].includes(document.activeElement?.dataset?.do)?document.activeElement:null;
+ const selection=size?[size.selectionStart,size.selectionEnd,size.selectionDirection]:null;
  if(draft)draft.dataset.replacing='true';
  if(panelOnly!==true||!keep)render();
  if(keep){show(keep);layer.querySelector('.drawerScroll,section:not(.drawer)').scrollTop=scroll||0;layer.firstChild.classList.add('steady')}
@@ -274,7 +277,10 @@ function refresh(panelOnly=false){
      if(validFpsTarget(state.g,target.valueAsNumber))syncFps(target.closest('.fpsControl'),target.valueAsNumber);
    }
    if(target?.disabled&&(keep==='options'||keep==='prefs'))launchControl=target;
-   else target?.focus({preventScroll:!suspended})
+   else if(target){
+     target.focus({preventScroll:!suspended});
+     if(selection&&size.value===target.value)target.setSelectionRange(...selection);
+   }
  }
 }
 function launch(plain=false){

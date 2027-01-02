@@ -31,8 +31,9 @@ internal sealed class GiftNetwork:IDisposable
         if(act!=null)return Regex.IsMatch(act,@"\A[a-zA-Z0-9_-]{1,80}\z")&&
             (url==Index||url.StartsWith(Refresh,StringComparison.Ordinal)&&
                 Regex.IsMatch(url[Refresh.Length..],@"\A[a-zA-Z0-9._-]{1,80}&time=[1-9][0-9]{9}\z"));
+        if(GiftCodes.WikiUrl(url)||GiftCodes.PlanetUrl(url)||url is GiftCodes.ObservatoryUrl or GiftCodes.RailAssistantUrl)return true;
         if(url.StartsWith(Posts,StringComparison.Ordinal)&&Regex.IsMatch(url[Posts.Length..],
-            @"\A(?:75276539|378227988)&size=50&offset=[1-9][0-9]{7,16}\z"))return true;
+            @"\A(?:75276539|378227988|73565430)&size=50&offset=[1-9][0-9]{7,16}\z"))return true;
         return url is
             "https://cnb.cool/bettergi/genshin-redeem-code/-/git/raw/main/codes.json" or
             "https://raw.githubusercontent.com/babalae/genshin-redeem-code/main/codes.json" or
@@ -43,7 +44,7 @@ internal sealed class GiftNetwork:IDisposable
             "https://gachage.win/zh/zzz/codes/" or
             Home+"2&parts=1%2C3%2C4" or Home+"6&parts=1%2C3%2C4" or Home+"8&parts=1%2C3%2C4" or
             Posts+"75276539&size=50&offset=0" or Posts+"288909600&size=50&offset=0" or Posts+"152039148&size=50&offset=0" or
-            Posts+"73565533&size=50&offset=" or Posts+"378227988&size=50&offset=";
+            Posts+"73565533&size=50&offset=" or Posts+"73565430&size=50&offset=" or Posts+"378227988&size=50&offset=";
     }
 
     internal async Task<string> Get(string url,string? act,CancellationToken ct)

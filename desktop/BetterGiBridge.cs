@@ -88,11 +88,8 @@ internal sealed partial class LaunchWindow
                 command.StartsWith("bgi:delay:", StringComparison.Ordinal)) ConfigureBetterGi(command);
             return true;
         }
-        if (!command.EndsWith(":bgi", StringComparison.Ordinal)) return false;
-        string raw = command[..^4];
-        if (raw.Split(':') is not (["play","hk4e"] or ["play","hk4e","fps" or "fpsNoHdr", ..] or
-            ["play","hk4e","fpsMobile" or "fpsMobileNoHdr", _]) ||
-            !GameService.Allowed(raw) || betterGiChoice is not { Enabled: true } choice ||
+        if (!command.Contains(":bgi", StringComparison.Ordinal)) return false;
+        if (LaunchOptions.LinkedGenshin(command) is not { } raw || betterGiChoice is not { Enabled: true } choice ||
             betterGiBusy || nativeBusy && (!checkingProcesses || deferredAction != null) || !games.CanLinkBetterGi)
         {
             Reply(new { type = "busy" });

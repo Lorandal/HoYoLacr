@@ -37,13 +37,21 @@ internal sealed record FrameTool(string Key, string Version, string Exe, string 
             {
                 GamePath = path, FPSTarget = options.FpsTarget, AutoStart = true, AutoClose = true,
                 StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = "",
-                UseMobileUI = options.MobileUi, UseHDR = options.KeepHdr
+                UseMobileUI = options.MobileUi, UseHDR = options.KeepHdr,
+                Fullscreen = !options.Display.Windowed, PopupWindow = options.Display.Borderless,
+                IsExclusiveFullscreen = false, UseCustomRes = options.Display.HasSize,
+                CustomResX = options.Display.HasSize ? options.Display.Width : 1920,
+                CustomResY = options.Display.HasSize ? options.Display.Height : 1080
             });
         }
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
             GamePath = path, FPSTarget = options.FpsTarget, AutoStart = true, AutoClose = true,
-            StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = ""
+            StartMinimized = true, UsePowerSave = false, AdditionalCommandLine = "",
+            Fullscreen = !options.Display.Windowed, BorderlessWindowed = options.Display.Borderless,
+            IsExclusiveFullscreen = false, UseCustomRes = options.Display.HasSize,
+            CustomResX = options.Display.HasSize ? options.Display.Width : 1920,
+            CustomResY = options.Display.HasSize ? options.Display.Height : 1080
         });
     }
 

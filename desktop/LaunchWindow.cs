@@ -46,7 +46,8 @@ internal sealed partial class LaunchWindow : Window
         screenshots = new GameScreenshots();
         InitializeBetterGi(root);
         games = new GameService(new RegisteredInstallations(root), new WindowsProgramStarter(),
-            graphics: new StarRailSettings(new StarRailRegistry()), frameRoot: root, focusWindow: GameProcesses.TryFocus);
+            graphics: new StarRailSettings(new StarRailRegistry()), frameRoot: root, focusWindow: GameProcesses.TryFocus,
+            closeWindow: GameProcesses.TryRequestClose);
         runningCheck.Tick += (_, _) => { if (!nativeBusy) ExecuteGameCommand("poll"); };
         Activated += (_, _) =>
         {
@@ -289,13 +290,14 @@ internal sealed partial class LaunchWindow : Window
         if (closed || !ready || e.Source != LocalContent.Home) return;
         string raw = e.WebMessageAsJson;
         // At most 30,000 opaque ids from the current screenshot selection.
-        // All non-gallery commands retain their original, much smaller limit.
+        // Only a validated launch with display settings needs more than 64 characters.
         if (raw.Length <= 1_200_000 && raw.StartsWith('{'))
         {
             Dispatcher.InvokeAsync(() => { if (!closed && !failed && !HandleArtwork(raw)) HandleScreenshots(raw); });
             return;
         }
-        if (raw.Length > 64 || !raw.StartsWith('"')) return;
+        if (raw.Length > 96 || !raw.StartsWith('"') ||
+            raw.Length > 64 && (!raw.StartsWith("\"play:",StringComparison.Ordinal) || !raw.Contains(":display:",StringComparison.Ordinal))) return;
         string? message = JsonSerializer.Deserialize<string>(raw);
         if (message == null) return;
         Dispatcher.InvokeAsync(() =>
@@ -326,10 +328,28 @@ internal sealed partial class LaunchWindow : Window
                     if (message.StartsWith("zzzLink:", StringComparison.Ordinal))
                     { HandleZzzLink(message); break; }
                     if (HandleBetterGi(message)) break;
+                    if (GameService.CloseTarget(message) is { } target) { HandleCloseGame(target.Key, message); break; }
                     if (GameService.Allowed(message)) ExecuteGameCommand(message);
                     break;
             }
         });
+    }
+
+    private async void HandleCloseGame(string key, string command)
+    {
+        // Never queue a close behind a probe that might replace the tracked owner.
+        if (nativeBusy || closed || failed) { Reply(new { type = "busy" }); return; }
+        nativeBusy = true;
+        try
+        {
+            var action = $"navigator.userActivation.isActive && state.g==='{key}' && panel==='options' && " +
+                $"!!layer.querySelector('[data-do=\"closeGame:{key}\"]:disabled')";
+            if (await view.CoreWebView2.ExecuteScriptAsync(action) != "true" || closed || failed)
+            { Reply(new { type = "busy" }); return; }
+        }
+        catch (Exception) { Reply(new { type = "serviceError" }); return; }
+        finally { nativeBusy = false; }
+        ExecuteGameCommand(command);
     }
 
     private async void ExecuteLedger(string command)
