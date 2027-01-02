@@ -141,45 +141,70 @@ internal sealed partial class PublicContent
             Regex.IsMatch(post.Str("post_id"),@"\A[1-9][0-9]{0,16}\z",RegexOptions.None,Rx)?entries[0]:default;
     }
 
-    private static async Task<(JsonElement Entry,JsonElement Post)> ReadSignalPost(
-        Task<List<EventInfo>?> banners,DateTime now,CancellationToken ct)
+    private const string SignalArticle="https://www.miyoushe.com/zzz/article/";
+    private static bool SignalWiki(EventInfo row)=>!row.outside&&row.category=="调频"&&row.feed=="banners"&&
+        row.link is {} url&&url.StartsWith(SignalArticle,StringComparison.Ordinal)&&Link.IsMatch(url);
+
+    internal static JsonElement[] SignalEntries(JsonElement news,List<EventInfo> rows)
     {
-        var rows=await banners.ConfigureAwait(false);
-        if(rows==null)return default;
+        var subjects=rows.Where(SignalNotice).Select(r=>r.title.Split(" · ",2)[0]).ToHashSet(StringComparer.Ordinal);
+        var links=rows.Where(SignalWiki).Select(r=>r.link!.TrimEnd('/')).ToHashSet(StringComparer.Ordinal);
+        return news.ArrayOf("list").Take(30).Select(e=>e.At("post")).Where(p=>
+                subjects.Contains(p.Str("subject"))||links.Contains(SignalArticle+p.Str("post_id")))
+            .Select(p=>p.Str("subject")).Where(s=>BannerTitle.Match(s).Groups["kind"].Value=="限时频段")
+            .Distinct().Select(s=>SignalEntry(news,s)).Where(e=>e.ValueKind==JsonValueKind.Object)
+            .DistinctBy(e=>e.At("post").Str("post_id")).Take(8).ToArray();
+    }
+
+    private static async Task<(JsonElement Entry,JsonElement Post)[]> ReadSignalPosts(
+        Task<List<EventInfo>?> banners,Task<List<EventInfo>?> wiki,DateTime now,CancellationToken ct)
+    {
+        var sources=await Task.WhenAll(banners,wiki).ConfigureAwait(false);
+        string stamp=Stamp(now);
+        var rows=sources.SelectMany(source=>source??[]).Where(r=>
+            SignalNotice(r)&&string.CompareOrdinal(r.end,stamp)>=0||
+            SignalWiki(r)&&string.CompareOrdinal(r.end,0,stamp,0,16)>=0).ToList();
+        if(rows.Count==0)return [];
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(3));
+        const string host="https://bbs-api.miyoushe.com";
+        bool Optional(Exception e)=>!ct.IsCancellationRequested&&e is HttpRequestException or IOException or
+            OperationCanceledException or JsonException or RegexMatchTimeoutException or InvalidDataException;
+        async Task<(JsonElement Entry,JsonElement Post)> Read(JsonElement entry)
+        {
+            try
+            {
+                string id=entry.At("post").Str("post_id");
+                using var request=new HttpRequestMessage(HttpMethod.Get,host+"/post/wapi/getPostFull?gids=8&post_id="+id+"&read=1");
+                request.Headers.Referrer=new Uri("https://www.miyoushe.com/");
+                request.Headers.Add("Origin","https://www.miyoushe.com");
+                using var response=await Http.SendAsync(request,budget.Token).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                var root=Fields.Parse(await response.Content.ReadAsStringAsync(budget.Token).ConfigureAwait(false));
+                return root.Num("retcode")==0?(entry,root.At("data").At("post").At("post")):default;
+            }
+            catch(Exception ex) when(Optional(ex)){return default;}
+        }
         try
         {
-            var row=rows.FirstOrDefault(r=>SignalNotice(r)&&string.CompareOrdinal(r.end,Stamp(now))>=0);
-            if(row==null)return default;
-            const string host="https://bbs-api.miyoushe.com";
             var news=await Get(host+"/painter/wapi/getNewsList?gids=8&type=1&page_size=30&last_id=",budget.Token).ConfigureAwait(false);
-            var entry=SignalEntry(news,row.title.Split(" · ",2)[0]);
-            if(entry.ValueKind!=JsonValueKind.Object)return default;
-            string id=entry.At("post").Str("post_id");
-            using var request=new HttpRequestMessage(HttpMethod.Get,host+"/post/wapi/getPostFull?gids=8&post_id="+id+"&read=1");
-            request.Headers.Referrer=new Uri("https://www.miyoushe.com/");
-            request.Headers.Add("Origin","https://www.miyoushe.com");
-            using var response=await Http.SendAsync(request,budget.Token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            var root=Fields.Parse(await response.Content.ReadAsStringAsync(budget.Token).ConfigureAwait(false));
-            return root.Num("retcode")==0?(entry,root.At("data").At("post").At("post")):default;
+            return await Task.WhenAll(SignalEntries(news,rows).Select(Read)).ConfigureAwait(false);
         }
-        catch(Exception ex) when(!ct.IsCancellationRequested&&ex is HttpRequestException or IOException or
-            OperationCanceledException or JsonException or RegexMatchTimeoutException or InvalidDataException){return default;}
+        catch(Exception ex) when(Optional(ex)){return [];}
     }
 
     private static readonly Regex SignalHeading=new(@"(?:\A|\n)\s*「(?<title>[^「」<>\r\n]{1,60})」调频活动\s*\z",RegexOptions.None,Rx);
-    private static bool SignalPeriod(EventInfo row,string intro,string version)
+    private static bool SignalPeriod(EventInfo row,Match window,DateTime end,string version)
     {
-        var label=Regex.Match(intro,@"调频活动时间\s*为?[：:\s]*",RegexOptions.None,Rx);
-        if(!label.Success)return false;
-        var window=BannerWindow.Match(intro[(label.Index+label.Length)..]);
-        if(!window.Success||Date(window.Groups["end"].Value,true) is not {} end||Stamp(end)!=row.end)return false;
+        // The wiki records :00, while CMS minute-only end times run through :59.
+        string until=window.Groups["end"].Value;
+        if(Stamp(end)!=row.end&&
+            !(SignalWiki(row)&&until.Count(c=>c==':')==1&&Stamp(end.AddSeconds(-59))==row.end))return false;
         if(!window.Groups["version"].Success)
             return Date(window.Groups["start"].Value,false) is {} start&&Stamp(start)==row.start;
-        return window.Groups["version"].Value==version&&row.startNote==version+"版本更新后"&&
-            (!window.Groups["day"].Success||Date(window.Groups["day"].Value,false) is {} day&&Stamp(day)==row.start);
+        return window.Groups["version"].Value==version&&(row.startNote==version+"版本更新后"||SignalWiki(row))&&
+            (!window.Groups["day"].Success||Date(window.Groups["day"].Value,false) is {} day&&
+                row.start.StartsWith(Stamp(day)[..10],StringComparison.Ordinal));
     }
 
     // Match structured heading -> adjacent banner -> featured S rank. The image list alone
@@ -195,11 +220,10 @@ internal sealed partial class PublicContent
                 MissingPost(listed)||MissingPost(post)||post.Str("subject")!=subject||post.Str("post_id")!=id||
                 !Regex.IsMatch(id,@"\A[1-9][0-9]{0,16}\z",RegexOptions.None,Rx)||listed.Num("created_at") is not >0||
                 post.Num("created_at")!=listed.Num("created_at")||post.Str("structured_content") is not {Length:>0 and <=160000} body)return events;
-            var rows=events.Where(r=>r.feed=="banners"&&SignalNotice(r)&&r.title.Split(" · ",2)[0]==subject).Take(2).ToArray();
-            if(rows.Length!=1)return events;
-            var row=rows[0];
-            var names=AnnouncedUnits("nap",row).Select(u=>(u.Kind,Name:UnitName(u.Name))).ToHashSet();
-            if(names.Count is <2 or >10)return events;
+            string link=SignalArticle+id;
+            var rows=events.Where(r=>r.feed=="banners"&&
+                (SignalNotice(r)&&r.title.Split(" · ",2)[0]==subject||SignalWiki(r)&&r.link!.TrimEnd('/')==link)).ToArray();
+            if(rows.Length==0)return events;
             var images=new HashSet<string>(StringComparer.Ordinal);
             foreach(var media in entry.ArrayOf("image_list"))
             {
@@ -208,7 +232,7 @@ internal sealed partial class PublicContent
                     media.Num("width") is not int w||media.Num("height") is not int h||w is <300 or >8192||
                     h is <100 or >4096||w<1.5*h||w>3*h||!CommunityPicture(url)||!images.Add(url))return events;
             }
-            if(images.Count!=names.Count+1)return events;
+            if(images.Count is <2 or >11)return events;
             foreach(var article in new[]{listed,post})
             {
                 var manifest=article.ArrayOf("images").Select(x=>x.ToString()).ToArray();
@@ -227,30 +251,57 @@ internal sealed partial class PublicContent
                 blocks.Add((buffer.ToString(),url));
                 buffer.Clear();
             }
-            if(images.Count!=0||!string.IsNullOrWhiteSpace(blocks[0].Before)||
-                !SignalPeriod(row,blocks[1].Before,title.Groups["version"].Value))return events;
-            List<EventInfo> cards=[];
+            if(images.Count!=0||!string.IsNullOrWhiteSpace(blocks[0].Before))return events;
+            var intro=blocks[1].Before;
+            var label=Regex.Match(intro,@"调频活动时间\s*为?[：:\s]*",RegexOptions.None,Rx);
+            var shared=label.Success?BannerWindow.Match(intro[(label.Index+label.Length)..]):Match.Empty;
+            List<(string Pool,string Kind,string Name,string Image,Match Window,DateTime End)> sections=[];
             for(int i=1;i<blocks.Count;i++)
             {
                 var heading=SignalHeading.Match(blocks[i].Before);
                 string pool=heading.Groups["title"].Value;
                 string caption=i+1<blocks.Count?blocks[i+1].Before:buffer.ToString();
+                var local=Regex.Match(caption,@"\A\s*活动时间\s*为?[：:\s]*",RegexOptions.None,Rx);
+                if(local.Success==label.Success)return events;
+                var window=local.Success?BannerWindow.Match(caption[local.Length..]):shared;
+                if(!window.Success||Date(window.Groups["end"].Value,true) is not {} end)return events;
+                if(local.Success)caption=caption[(local.Length+window.Length)..];
                 var featured=SignalNames.Match(caption);
-                if(!Eligible(pool)||pool.Any(char.IsControl)||cards.Any(c=>c.title==pool)||
+                if(!Eligible(pool)||pool.Any(char.IsControl)||sections.Any(c=>c.Pool==pool)||
                     featured.Groups["name"].Captures.Count!=1||caption[..featured.Index].Trim()!="活动期间，限定")return events;
                 string kind=featured.Groups["kind"].Value;
                 string name=featured.Groups["name"].Value.Split(['(','（'],2)[0].Trim();
-                if(!names.Remove((kind,UnitName(name))))return events;
-                var unit=row.lineup?.FirstOrDefault(u=>u.category==kind&&UnitName(u.name)==UnitName(name));
-                cards.Add(row with {title=pool,text="",image=blocks[i].Url,link="https://www.miyoushe.com/zzz/article/"+id,
-                    lineup=[unit??new EventUnit("",name,kind,null)]});
+                if(!Eligible(name)||name.Any(char.IsControl)||name.Contains('<')||name.Contains('>'))return events;
+                sections.Add((pool,kind,name,blocks[i].Url,window,end));
             }
-            if(names.Count!=0)return events;
-            foreach(var card in cards)allowed[card.image!]=1;
+            // A phase can outlive another one in the same article. Match each
+            // remaining group independently, never by article or image order.
+            string version=title.Groups["version"].Value;
+            HashSet<string> used=[];
             var result=events.ToList();
-            int index=result.IndexOf(row);
-            result.RemoveAt(index);
-            result.InsertRange(index,cards);
+            foreach(var row in rows)
+            {
+                bool wiki=SignalWiki(row);
+                var names=AnnouncedUnits("nap",row).Select(u=>(u.Kind,Name:UnitName(u.Name))).ToHashSet();
+                if(!wiki&&names.Count is <1 or >10)continue;
+                var matches=sections.Where(s=>SignalPeriod(row,s.Window,s.End,version)&&(wiki?
+                    row.title==s.Pool||row.title=="「"+s.Pool+"」":names.Contains((s.Kind,UnitName(s.Name))))).ToArray();
+                if(matches.Length!=(wiki?1:names.Count)||matches.DistinctBy(s=>(s.Kind,UnitName(s.Name))).Count()!=matches.Length)continue;
+                List<EventInfo> cards=[];
+                foreach(var section in matches)
+                {
+                    var unit=row.lineup?.FirstOrDefault(u=>u.category==section.Kind&&UnitName(u.name)==UnitName(section.Name));
+                    if(wiki&&row.lineup is {Length:>0}&&unit==null)break;
+                    cards.Add(row with {title=section.Pool,text="",image=section.Image,link=link,end=Stamp(section.End),
+                        lineup=[unit??new EventUnit("",section.Name,section.Kind,null)]});
+                }
+                if(cards.Count==0)continue;
+                if(cards.Any(c=>!used.Add(c.image!)))return events;
+                int index=result.IndexOf(row);
+                result.RemoveAt(index);
+                result.InsertRange(index,cards);
+            }
+            foreach(var image in used)allowed[image]=1;
             return result;
         }
         catch(Exception ex) when(ex is JsonException or RegexMatchTimeoutException){return events;}

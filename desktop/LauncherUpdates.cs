@@ -22,6 +22,10 @@ internal sealed class LauncherUpdates : IDisposable
     private readonly Action artworkReady;
     private ResourceCatalog? catalog;
     private readonly CancellationTokenSource lifetime=new();
+    private readonly Func<long> uptime;
+    private long lastCheck;
+    private CancellationTokenSource? background;
+    private bool reconnected;
     private CancellationTokenSource? transfer;
     private Task<ReleaseIndex>? latest;
     private ReleaseIndex? update;
@@ -35,7 +39,7 @@ internal sealed class LauncherUpdates : IDisposable
 
     internal LauncherUpdates(string root,Version installed,Action<object> send,Action<ResourcePack> attach,
         Func<bool> canRestart,Action exit,ReleaseFeed? client=null,FontOrigin? origin=null,Action? artworkReady=null,
-        Func<bool>? systemFonts=null)
+        Func<bool>? systemFonts=null,Func<long>? uptime=null)
     {
         this.root=root;
         this.installed=installed;
@@ -50,6 +54,7 @@ internal sealed class LauncherUpdates : IDisposable
         fontOrigin=origin??new();
         this.artworkReady=artworkReady??(()=>{});
         this.systemFonts=systemFonts;
+        this.uptime=uptime??(()=>Environment.TickCount64);
         try
         {
             if(new FileInfo(sourceFile) is {Exists:true,Length:6} file &&
@@ -68,6 +73,7 @@ internal sealed class LauncherUpdates : IDisposable
     internal void Warmup()=>_=Prepare(true);
     internal void Start()
     {
+        if(disposed)return;
         if(started){Notify();return;}
         started=true;
         _=Check();
@@ -78,8 +84,25 @@ internal sealed class LauncherUpdates : IDisposable
     {
         if(!started||disposed||installing)return;
         var check=checking||stage=="failed"&&update==null;
-        if(check&&!checking)_=Check();
+        if(checking||background!=null)reconnected=true;
+        else if(check)_=Check();
+        else Poll(foreground:true);
         ResumeResources(!check);
+    }
+
+    // Called on the UI dispatcher, even when WebView timers are throttled.
+    internal void Poll(bool foreground=false)
+    {
+        if(!started||disposed||checking||background!=null||transfer!=null||installer!=null||installing)return;
+        if(uptime()-lastCheck<(foreground?60_000:300_000))return;
+        _=Check(quiet:true);
+    }
+
+    private void StopPoll()
+    {
+        var old=background;
+        background=null;
+        old?.Cancel();
     }
 
     // An ongoing download can still fail after connectivity or the selected
@@ -100,7 +123,8 @@ internal sealed class LauncherUpdates : IDisposable
             case "appUpdate:source:gitlab" or "appUpdate:source:github" when !checking && transfer==null:
                 SetSource(command["appUpdate:source:".Length..]);return;
             case "appUpdate:check" when !checking && transfer==null && installer==null:_=Check();return;
-            case "appUpdate:download" when update!=null&&transfer==null&&!checking&&installer==null:_=Download(update);return;
+            case "appUpdate:download" when update!=null&&transfer==null&&!checking&&installer==null:
+                StopPoll();_=Download(update);return;
             case "appUpdate:install" when stage=="ready"&&installer!=null&&update!=null:_=Install(update,installer);return;
         }
         Notify();
@@ -129,24 +153,57 @@ internal sealed class LauncherUpdates : IDisposable
         ResumeResources(installer!=null);
     }
 
-    private async Task Check()
+    private async Task Check(bool quiet=false,bool retry=true)
     {
         if(disposed||checking)return;
-        checking=true;
-        stage="checking";update=null;message="";progress=0;
+        StopPoll();
+        using var session=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        reconnected=false;
+        lastCheck=uptime();
+        if(quiet)background=session;
+        else
+        {
+            checking=true;
+            stage="checking";update=null;message="";progress=0;
+        }
+        bool changed=!quiet,networkFailure=false;
         try
         {
-            latest=feed.Check(source,lifetime.Token);
-            Notify();
-            var index=await latest;
-            if(new Version(index.Version)>installed){update=index;stage="available";}
-            else stage="current";
+            var pending=feed.Check(source,session.Token,update==null?installed:new Version(update.Version));
+            if(!quiet){latest=pending;Notify();}
+            var index=await pending;
+            if(disposed||session.IsCancellationRequested)return;
+            var incoming=new Version(index.Version);
+            if(update!=null&&incoming<=new Version(update.Version))return;
+            if(incoming<installed)
+            {
+                stage="failed";message="更新源提供的版本低于当前版本，请稍后重试或切换更新源。";
+            }
+            else
+            {
+                if(quiet&&incoming==installed&&stage=="current")return;
+                if(incoming>installed){update=index;stage="available";}
+                else stage="current";
+                message="";
+            }
+            changed=true;
         }
         catch(Exception e)
         {
-            stage="failed";message=Failure(e,"检查更新");
+            if(disposed||session.IsCancellationRequested)return;
+            networkFailure=e is System.Net.Http.HttpRequestException or IOException or OperationCanceledException;
+            if(update==null){stage="failed";message=Failure(e,"检查更新");changed=true;}
         }
-        finally{checking=false;Notify();}
+        finally
+        {
+            if(!quiet)checking=false;
+            else if(background==session)background=null;
+            if(!disposed&&!session.IsCancellationRequested)
+            {
+                if(retry&&networkFailure&&reconnected)_=Check(quiet,retry:false);
+                else if(changed)Notify();
+            }
+        }
     }
 
     private async Task Prepare(bool diskOnly=false,bool refresh=false)

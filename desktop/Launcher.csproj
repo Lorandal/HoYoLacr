@@ -48,5 +48,6 @@
     <EmbeddedResource Include="ArtworkCore.zip" LogicalName="app.artwork"/>
     <EmbeddedResource Include="Banners.json" LogicalName="app.banners"/>
     <EmbeddedResource Include="Brand.png" LogicalName="app.brand"/>
+    <EmbeddedResource Include="../LICENSE" LogicalName="app.license"/>
   </ItemGroup>
 </Project>

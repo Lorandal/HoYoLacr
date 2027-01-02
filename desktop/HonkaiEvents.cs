@@ -15,24 +15,35 @@ internal sealed partial class PublicContent
     internal static bool HonkaiPicture(string url)=>url.StartsWith(HonkaiCdn,StringComparison.Ordinal)
         &&Regex.IsMatch(url[HonkaiCdn.Length..],@"\A[1-9][0-9]{0,16}/[a-f0-9]{32}_[0-9]{1,21}\.(?:png|jpg|jpeg|webp)\z",RegexOptions.None,Rx);
 
-    private static string? HonkaiCover(JsonElement entry,string id)
+    private static string? HonkaiCover(JsonElement media,string id,string suffix,bool supply)
+    {
+        // A reissue can reuse an older article's thumbnail. Both the primary
+        // image and its fallback must belong to this particular article.
+        foreach(var channel in supply ? new[]{"697","694","696","695"} : new[]{"696","697","694","695"})
+        foreach(var file in media.ArrayOf(channel+suffix).Take(8))
+        {
+            var image=file.Str("url");
+            if(image.StartsWith(HonkaiCdn+id+"/",StringComparison.Ordinal)&&HonkaiPicture(image))return image;
+        }
+        return null;
+    }
+
+    private (string? Image,string? Backup) HonkaiArtwork(JsonElement entry,string id,bool supply)
     {
         var ext=entry.Str("sExt");
-        if(ext.Length is 0 or >32768)return null;
+        if(ext.Length is 0 or >32768)return default;
         try
         {
             var media=Fields.Parse(ext);
-            // A rerun may recycle another article's thumbnail. Prefer an image
-            // belonging to this announcement, including its own banner if needed.
-            foreach(var suffix in new[]{"_0","_1"})
-            foreach(var channel in new[]{"696","697","694","695"})
-            {
-                var image=media.ArrayOf(channel+suffix).FirstOrDefault().Str("url");
-                if(image.StartsWith(HonkaiCdn+id+"/",StringComparison.Ordinal)&&HonkaiPicture(image))return image;
-            }
+            var small=HonkaiCover(media,id,"_0",supply);
+            var banner=HonkaiCover(media,id,"_1",supply);
+            var primary=supply?banner??small:small??banner;
+            var backup=supply&&primary!=small?small:null;
+            if(primary!=null)allowed[primary]=1;
+            if(backup!=null)allowed[backup]=1;
+            return (primary,backup);
         }
-        catch(JsonException){ /* An invalid optional cover must not hide the event. */ }
-        return null;
+        catch(JsonException){return default;}
     }
 
     private const string HonkaiDay=@"(?:20[0-9]{2}年)?[0-9]{1,2}月[0-9]{1,2}日";
@@ -49,6 +60,8 @@ internal sealed partial class PublicContent
     private static readonly Regex HonkaiMaintenance=new(
         @"维护时间[】〓：:\s]*(?<day>"+HonkaiDay+@")\s*(?<begin>"+HonkaiClock+")"+HonkaiSeparator+
         @"(?<finish>"+HonkaiClock+@")(?![0-9:])",RegexOptions.None,Rx);
+    private static readonly Regex HonkaiRotationEntry=new(
+        @"\G\s*(?<name>[^:「」<>\s]{1,36})\s*:\s*",RegexOptions.None,Rx);
 
     // Missing years are inferred only close to the article's publication date. An end
     // without a year must be within one event window of the proven start, even over New Year.
@@ -62,6 +75,50 @@ internal sealed partial class PublicContent
             if(end?value>point&&(value-point).TotalDays<=185:Math.Abs((value.Date-point.Date).Days)<=45)return value;
         }
         return null;
+    }
+
+    // Some supply notices give an explicit sequence after the overall opening
+    // window. Only split a complete, contiguous table of named targets. Image
+    // tables and unrelated bonus periods keep the article-level card.
+    private static List<EventInfo>? HonkaiRotation(EventInfo item,string body,DateTime from,DateTime to,DateTime today)
+    {
+        const string marker="补给轮替时间如下:";
+        int at=body.IndexOf(marker,StringComparison.Ordinal);
+        if(at<0)return null;
+        var intro=body[..at];
+        at+=marker.Length;
+        int end=body.IndexOf(">>补给规则",at,StringComparison.Ordinal);
+        if(end<=at||end-at>3000)return null;
+        var table=body[at..end].Trim();
+        var title=item.title.Split('丨',2)[0].Trim();
+        List<EventInfo> phases=[];
+        var expected=from;
+        int count=0;
+        at=0;
+        while(at<table.Length)
+        {
+            var label=HonkaiRotationEntry.Match(table,at);
+            if(!label.Success||count>=16)return null;
+            var name=label.Groups["name"].Value;
+            if(!intro.Contains("「"+name+"」",StringComparison.Ordinal))return null;
+            at+=label.Length;
+            var range=HonkaiWindow.Match(table,at);
+            if(!range.Success||range.Index!=at)return null;
+            string? note=range.Groups["version"].Success?range.Groups["start"].Value:null;
+            if(note!=null ? count!=0||note!=item.startNote : HonkaiDate(range.Groups["start"].Value,expected)!=expected)
+                return null;
+            if(HonkaiDate(range.Groups["end"].Value,expected,true) is not DateTime finish||finish<=expected||finish>to)return null;
+            at+=range.Length;
+            // Date() includes the last second of an end minute. Adjacent
+            // rotations instead meet at the exact next opening time.
+            if(at<table.Length&&range.Groups["end"].Value.Count(c=>c==':')==1)finish=finish.AddSeconds(-59);
+            if(finish<=expected)return null;
+            if(Visible(expected,finish,today))
+                phases.Add(item with {title=title+" · "+name,start=Stamp(expected),end=Stamp(finish),startNote=note});
+            expected=finish;
+            count++;
+        }
+        return expected==to&&count>=2?phases:null;
     }
 
     internal List<EventInfo> ParseHonkaiEvents(JsonElement data,DateTime today)
@@ -121,13 +178,15 @@ internal sealed partial class PublicContent
             bool supply=channels.Contains("697") ||
                 Regex.IsMatch(row.Title,@"补给(?!卡|券|箱|道具|物资)",RegexOptions.None,Rx);
             string category=supply?"补给":row.Title.Contains("作战凭证")?"作战凭证":"限时活动";
-            var image=HonkaiCover(row.Entry,row.Id);
-            if(image!=null)allowed[image]=1;
+            var (image,backup)=HonkaiArtwork(row.Entry,row.Id,supply);
             var summary=Plain(row.Entry.Str("sIntro"));
             if(summary.Length==0||Exclude.IsMatch(summary))summary=row.Body;
             if(summary.Length>190)summary=summary[..190]+"…";
-            result.Add(new(row.Title,category,Stamp(from),Stamp(to),summary,image,false,HonkaiSite+row.Id,note));
+            var item=new EventInfo(row.Title,category,Stamp(from),Stamp(to),summary,image,false,HonkaiSite+row.Id,note,
+                backupImage:backup);
+            if(supply&&HonkaiRotation(item,row.Body,from,to,today) is {} phases)result.AddRange(phases);
+            else result.Add(item);
         }
-        return result.DistinctBy(e=>e.link).OrderBy(e=>e.end,StringComparer.Ordinal).Take(56).ToList();
+        return result.DistinctBy(e=>(e.link,e.start,e.end)).OrderBy(e=>e.end,StringComparer.Ordinal).Take(56).ToList();
     }
 }

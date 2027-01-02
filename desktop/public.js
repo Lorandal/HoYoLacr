@@ -328,7 +328,8 @@
   function poolContent(e){
     // Leave the full announcement in the tooltip and in the link's accessible name.
     let title=e.title;
-    if(e.category==='祈愿')title=/^「([^「」]+)」\s*祈愿(?:：|$)/.exec(title)?.[1]||title;
+    if(e.category==='祈愿')title=/^「奇域秘藏·([^「」]+)」奇偶装扮(?:上新|上架)$/.exec(title)?.[1]||
+      /^「([^「」]+)」\s*祈愿(?:：|$)/.exec(title)?.[1]||title;
     else if(e.category==='补给')title=title.split('丨')[0].trim()||title;
     else if(/^(跃迁|调频)$/.test(e.category)&&title.includes(' · '))title=title.split(' · ').at(-1)||title;
     return '<b class="poolName" title="'+esc(e.title)+'">'+esc(title)+'</b>'

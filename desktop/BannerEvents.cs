@@ -81,6 +81,8 @@ internal sealed partial class PublicContent
         @"\s*(?:~|～|—|-|至|到)\s*(?<end>"+DatePattern+@")"+CompleteDate,RegexOptions.None,Rx);
     private static readonly Regex WarpNames=new(@"5\s*星(?<kind>角色|光锥)\s*(?:「(?<name>[^「」]{1,60})」[、\s]*){1,8}",RegexOptions.None,Rx);
     private static readonly Regex SignalNames=new(@"S\s*级(?<kind>代理人|音擎)\s*(?:\[(?<name>[^\[\]]{1,60})\][、\s]*){1,8}",RegexOptions.None,Rx);
+    private static readonly Regex SignalWindowStart=new(
+        @"(?<![0-9])(?="+DatePattern+@"\s*(?:~|～|—|-|至|到)\s*"+DatePattern+@"\s*活动期间，限定S\s*级(?:代理人|音擎))",RegexOptions.None,Rx);
 
     private static string BannerNames(MatchCollection groups,string kind)=>string.Join('、',groups
         .Where(m=>m.Groups["kind"].Value==kind).SelectMany(m=>m.Groups["name"].Captures)
@@ -178,6 +180,13 @@ internal sealed partial class PublicContent
             // up the trial stages or redemption windows repeated after the intro.
             string intro=row.Body.Split('▌',2)[0];
             var matches=labels.Matches(intro);
+            // Some ZZZ notices put each interval directly before its S-rank names.
+            // Stop at the footnotes, where the trial stages can repeat these dates.
+            if(!rail&&matches.Count==0&&intro.Contains("调频活动包含如下内容"))
+            {
+                intro=intro.Split('※',2)[0];
+                matches=SignalWindowStart.Matches(intro);
+            }
             for(int i=0;i<matches.Count&&i<8;i++)
             {
                 var label=matches[i];
@@ -212,7 +221,7 @@ internal sealed partial class PublicContent
                 if(!seen.Add((version,characters,from,to)))continue;
                 string display=characters.Length==0?row.Title:row.Title+" · "+characters;
                 string summary=gear.Length>0?kind+" · "+gear:(rail?"跃迁时间为":"调频活动时间为")+window.Value;
-                string? picture=i==0?BannerCover(row.Entry,game.Key,row.Id):null;
+                string? picture=i==0&&(rail||matches.Count==1)?BannerCover(row.Entry,game.Key,row.Id):null;
                 if(rail && picture==null)picture=WarpIllustration(row.Entry,row.Id,characters);
                 if(picture!=null)allowed[picture]=1;
                 result.Add(new(display,rail?"跃迁":"调频",Stamp(from),Stamp(to),summary,picture,false,site+row.Id,note));

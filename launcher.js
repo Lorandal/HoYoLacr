@@ -31,6 +31,13 @@ function act(action,trusted=false,pointer=false,restore=null){
  return result;
 }
 function dispatchAction(action,trusted,pointer,restore){
+ if(action==='viewUpdate'){
+   if(panel||!trusted||!bar.querySelector('.updateShortcut'))return;
+   show('prefs');
+   previous='.pick.account';
+   layer.querySelector('.appUpdate')?.scrollIntoView({block:'nearest'});
+   return;
+ }
  if(action==='logo'){
    if(panel||state.pane==='home'&&!state.wall)return;
    action='page:home'

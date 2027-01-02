@@ -1190,6 +1190,9 @@ h1.gameHeading{display:flex;align-items:center;white-space:pre;font-size:clamp(2
 .updateSources button:hover:not(:disabled){color:#294ac9}
 .updateSources button[aria-pressed=true]{background:white;box-shadow:0 2px 5px #24396510;color:#364fc7;font-weight:520}
 .appUpdateNotice{color:#3758d3;font-size:14px;font-weight:440}
+.updateShortcut{flex:none;margin-right:10px;min-height:32px;padding:0 13px;border-radius:11px;background:#e1e8ff;color:#294acc;font-size:14px;font-weight:500}
+.updateShortcut:hover{background:#d3dfff}
+.updateShortcut:active{background:#c6d4ff}
 @media(max-height:650px){
  .updateNotes{max-height:4.8em}
  .appUpdate .updateHeader{padding-block:10px}

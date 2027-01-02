@@ -60,7 +60,7 @@ function navRestore(offsets){
 function renderNavigation(root,html){
  const action=root.contains(document.activeElement)&&document.activeElement.dataset.do;
  root.innerHTML=html;
- if(root===rail)window.lacrUpdate?.badge?.();
+ if(root===rail||root===bar)window.lacrUpdate?.badge?.();
  if(action)root.querySelector('[data-do="'+CSS.escape(action)+'"]:enabled')?.focus({preventScroll:true});
 }
 function header(){

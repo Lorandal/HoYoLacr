@@ -325,6 +325,7 @@ internal sealed partial class PublicContent
         });
         foreach(var (title,entry,content) in blocks)
         {
+            if(TryGenshinWish(title,content,entry,releases,today,events))continue;
             var anchor=Regex.Match(content,@"(?:活动|开启|开放|赛季|祈愿|跃迁|调频|展出|签到|售卖|购买)时间",RegexOptions.None,Rx);
             int start=anchor.Success?anchor.Index:0;
             foreach(Match m in Times.Matches(content,start))
@@ -378,7 +379,7 @@ internal sealed partial class PublicContent
             Task.FromResult<List<EventInfo>?>([]);
         var wiki=WikiBanners(game,now,ct);
         var activities=WikiActivities(game,now,ct);
-        var signals=game.Key=="nap"?ReadSignalPost(banners,now,ct):null;
+        var signals=game.Key=="nap"?ReadSignalPosts(banners,wiki,now,ct):null;
         await Task.WhenAll(local,social,banners,wiki,activities).ConfigureAwait(false);
         var a=await local;
         var b=await banners;
@@ -392,9 +393,10 @@ internal sealed partial class PublicContent
         // Match duplicate notices under their original title before splitting the illustrated sections.
         if(signals!=null)
         {
-            var (entry,post)=await signals.ConfigureAwait(false);
-            if(post.ValueKind==JsonValueKind.Object)
-                return page with {events=SignalCards(page.events,entry,post)};
+            foreach(var (entry,post) in await signals.ConfigureAwait(false))
+                if(post.ValueKind==JsonValueKind.Object)
+                    page=page with {events=SignalCards(page.events,entry,post)};
+            return page;
         }
         if(game.Key!="hkrpg"||cmsData.ValueKind!=JsonValueKind.Object)return page;
         var warps=WarpCards(page.events,cmsData,await wiki);

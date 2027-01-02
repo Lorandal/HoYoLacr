@@ -7,14 +7,14 @@
   <sub>原神 · 崩坏：星穹铁道 · 绝区零 · 星布谷地 · 崩坏3</sub>
 </p>
 <p align="center">
-  <a href="https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.62"><img src="docs/badges/beta.svg" alt="Beta 0.5.0.62"></a>
+  <a href="https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.63"><img src="docs/badges/beta.svg" alt="Beta 0.5.0.63"></a>
   <img src="docs/badges/windows.svg" alt="Windows x64">
   <img src="docs/badges/runtime.svg" alt=".NET 10">
   <a href="#抽卡记录"><img src="docs/badges/uigf.svg" alt="UIGF 4.0 至 4.2"></a>
   <a href="LICENSE"><img src="docs/badges/license.svg" alt="MITNC 1.1"></a>
 </p>
 <p align="center">
-  <strong><a href="https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.62">GitLab 下载</a>　·　<a href="https://github.com/Lorandal/HoYoLacr/releases/tag/Beta.0.5.0.62">GitHub 下载</a></strong>
+  <strong><a href="https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.63">GitLab 下载</a>　·　<a href="https://github.com/Lorandal/HoYoLacr/releases/tag/Beta.0.5.0.63">GitHub 下载</a></strong>
 </p>
 <p align="center">
   <a href="#核心功能">核心功能</a> · <a href="#游戏与区服">游戏与区服</a> · <a href="#抽卡记录">抽卡记录</a> · <a href="#安装与更新">安装与更新</a> · <a href="#开发与构建">开发与构建</a> · <a href="#致谢与数据来源">致谢</a> · <a href="#隐私与许可">隐私与许可</a>
@@ -85,15 +85,15 @@
 
 ## 安装与更新
 
-**Beta.0.5.0.62_9EB3835** · Windows x64 · 两种安装包功能相同，仅为当前用户安装。
+**Beta.0.5.0.63_F5AE011** · Windows x64 · 两种安装包功能相同，仅为当前用户安装。
 
 | 安装包 | 适合的情况 | GitLab | GitHub |
 | --- | --- | :---: | :---: |
-| 标准版 · 9.5 MiB | 已安装完整 MiSans 或可联网按需下载字体 | [下载](https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.62/downloads/HoYoLacr-0.5.0.62-x64-Setup.exe) | [下载](https://github.com/Lorandal/HoYoLacr/releases/download/Beta.0.5.0.62/HoYoLacr-0.5.0.62-x64-Setup.exe) |
-| 内置字库版 · 45.3 MiB | 已含 MiSans，适合网络受限的电脑 | [下载](https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.62/downloads/HoYoLacr-0.5.0.62-x64-Fonts-Setup.exe) | [下载](https://github.com/Lorandal/HoYoLacr/releases/download/Beta.0.5.0.62/HoYoLacr-0.5.0.62-x64-Fonts-Setup.exe) |
+| 标准版 · 9.5 MiB | 已安装完整 MiSans 或可联网按需下载字体 | [下载](https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.63/downloads/HoYoLacr-0.5.0.63-x64-Setup.exe) | [下载](https://github.com/Lorandal/HoYoLacr/releases/download/Beta.0.5.0.63/HoYoLacr-0.5.0.63-x64-Setup.exe) |
+| 内置字库版 · 45.4 MiB | 已含 MiSans，适合网络受限的电脑 | [下载](https://gitlab.com/Lorandal/HoYoLacr/-/releases/Beta.0.5.0.63/downloads/HoYoLacr-0.5.0.63-x64-Fonts-Setup.exe) | [下载](https://github.com/Lorandal/HoYoLacr/releases/download/Beta.0.5.0.63/HoYoLacr-0.5.0.63-x64-Fonts-Setup.exe) |
 
 1. 首次安装时选择安装位置，确认完整路径后点「立即安装」。若缺少 .NET 10 桌面运行时或 WebView2，安装程序会询问是否从微软下载。
-2. 已安装的用户在「设置 → 启动器更新」检查更新，点击「安装并重启」后才会安装。默认使用 GitLab，另可选择 GitHub。若手动更新时没有找到旧版，请选择原来存放 `HOYO LACR+.exe` 的文件夹。识别到旧版后，安装按钮会变为「立即更新」。
+2. 启动器运行期间会定期检查更新，点击标题栏的「有新版本」可查看详情。也可以在「设置 → 启动器更新」检查更新，点击「安装并重启」后才会安装。默认使用 GitLab，另可选择 GitHub。若手动更新时没有找到旧版，请选择原来存放 `HOYO LACR+.exe` 的文件夹。识别到旧版后，安装按钮会变为「立即更新」。
 3. 字体或图鉴加载失败时，可在同一页面重试。标准版会优先使用完整的本机 MiSans，按需从[小米官网](https://hyperos.mi.com/font/download)下载。下载失败时，可从同版内置字库安装包中校验并提取字体，无需运行该安装包。卸载启动器会保留游戏、账号资料、设置和抽卡记录。
 
 ## 开发与构建

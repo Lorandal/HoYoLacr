@@ -10,6 +10,7 @@ internal sealed partial class LaunchWindow
     private ResourcePack? activePack;
     private ArtworkCache? newArt;
     private readonly DispatcherTimer artTimer=new(){Interval=TimeSpan.FromMilliseconds(140)};
+    private readonly DispatcherTimer updateTimer=new(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(30)};
     private int artSignal;
     private bool listening;
 
@@ -26,6 +27,8 @@ internal sealed partial class LaunchWindow
             if(!closed)Reply(new{type="artworkReady"});
         };
         updates.Warmup();
+        updateTimer.Tick+=(_,_)=>updates?.Poll();
+        Activated+=(_,_)=>updates?.Poll(foreground:true);
         _=PrepareArtwork();
         try{NetworkChange.NetworkAvailabilityChanged+=NetworkAvailable;listening=true;}
         catch(Exception){/* Manual retry remains available in Settings. */}
@@ -48,6 +51,7 @@ internal sealed partial class LaunchWindow
     private void StartUpdates()
     {
         updates?.Start();
+        updateTimer.Start();
         ArtworkReady();
         if(activePack!=null)RefreshResources();
     }
@@ -85,6 +89,7 @@ internal sealed partial class LaunchWindow
     {
         if(listening)NetworkChange.NetworkAvailabilityChanged-=NetworkAvailable;
         artTimer.Stop();
+        updateTimer.Stop();
         newArt?.Dispose();
         updates?.Dispose();
     }

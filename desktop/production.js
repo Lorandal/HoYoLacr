@@ -576,10 +576,10 @@
         `已核验数字签名　·　${esc(official.version||'')}<span class="file nativePath">${esc(official.path)}</span>`,
         pair('dismiss','关闭','handoff','打开',!!task),'out'):notLinked();
       case 'running':return dim(name+'正在运行','退出游戏后可再次启动。',button('dismiss','知道了','primary full'),'game');
-      case 'licenses':return title('开源许可','demo')+'<div class="card"><pre class="licenseText">'+esc((meta?.dataset.licenses||'')+miuixLicense)+'</pre></div>';
+      case 'licenses':return title('软件许可','demo')+'<div class="card"><pre class="licenseText">'+esc((meta?.dataset.licenses||'')+miuixLicense)+'</pre></div>';
       case 'demo':return dim('<span class="buildTitle">HOYO LACR+ '+version+'</span>',
         (stamp?'<span class="buildText">'+stamp+'</span><br><br>':'')+
-        '支持国服、B 服和国际服。识别到多个区服后，可在「启动设置」中切换。各区服均可设置启动显示。启动增强仅限国服。<br>长按游戏图标可拖动排序，按 F5 可重新识别游戏。',pair('licenses','开源许可','dismiss','知道了'),'info');
+        '支持国服、B 服和国际服。识别到多个区服后，可在「启动设置」中切换。各区服均可设置启动显示。启动增强仅限国服。<br>长按游戏图标可拖动排序，按 F5 可重新识别游戏。',pair('licenses','软件许可','dismiss','知道了'),'info');
       default:return null;
     }
   }

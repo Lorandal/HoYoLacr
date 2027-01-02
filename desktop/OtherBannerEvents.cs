@@ -68,12 +68,19 @@ internal sealed partial class PublicContent
             .Where(x=>x.Str("content").Length is >0 and <=160000)
             .ToLookup(x=>Plain(x.Str("title")));
         List<EventInfo> result=[];
+        HashSet<EventInfo> dedicated=[];
         foreach(var entry in ParseEvents(data,now))
         {
             var match=PlanetTitle.Match(entry.title);
-            var candidates=notices[entry.title].Take(2).ToArray();
-            if(entry.outside||!match.Success||candidates.Length!=1){result.Add(entry);continue;}
-            var body=Plain(candidates[0].Str("content"));
+            if(entry.outside||!match.Success){result.Add(entry);continue;}
+            // A rerun can reuse the entire heading. ParseEvents kept the
+            // original banner and an excerpt containing this exact interval.
+            var candidates=notices[entry.title]
+                .Where(x=>entry.image==null?!Image(x.Str("banner")):x.Str("banner")==entry.image)
+                .Select(x=>Plain(x.Str("content"))).Where(body=>body.Contains(entry.text,StringComparison.Ordinal))
+                .Distinct().Take(2).ToArray();
+            if(candidates.Length!=1){result.Add(entry);continue;}
+            var body=candidates[0];
             int end=body.IndexOf("活动时间",StringComparison.Ordinal);
             int start=body.IndexOf("星海唤舟",StringComparison.Ordinal);
             if(start<0||end<=start||Exclude.IsMatch(body)){result.Add(entry);continue;}
@@ -82,9 +89,38 @@ internal sealed partial class PublicContent
             var intro=body[start..end].TrimEnd('⭐',' ');
             if(!names.All(n=>intro.Contains("「"+n+"」"))){result.Add(entry);continue;}
             if(intro.Length>190)intro=intro[..190]+"…";
-            foreach(var name in names)result.Add(entry with {title=name,category="星海唤舟",text=intro});
+            var shared=entry with {category="星海唤舟",text=intro};
+            void AddSet(EventInfo row)
+            {
+                result.Add(row);
+                if(names.Length==1)dedicated.Add(row);
+            }
+            var schedule=body[end..].Split(["参与条件","活动说明","活动规则","参与方式"],2,StringSplitOptions.None)[0];
+            var windows=Times.Matches(schedule).Take(8).ToArray();
+            if(windows.Length==1)
+            {
+                foreach(var name in names)AddSet(shared with {title=name});
+                continue;
+            }
+            // A single poster may advertise sets on different dates. Only an
+            // explicit name immediately preceding each interval assigns it.
+            int offset=0,prior=result.Count;
+            foreach(var window in windows)
+            {
+                var prefix=schedule[offset..window.Index].TrimEnd(' ',':','：','⭐');
+                offset=window.Index+window.Length;
+                var name=names.FirstOrDefault(n=>prefix.EndsWith("「"+n+"」",StringComparison.Ordinal));
+                if(name==null||Date(window.Groups["begin"].Value,false) is not DateTime from||
+                    Date(window.Groups["end"].Value,true) is not DateTime to||!Visible(from,to,now))continue;
+                AddSet(shared with {title=name,start=Stamp(from),end=Stamp(to),
+                    startNote=window.Groups["open"].Success?"公测开服后":null});
+            }
+            if(result.Count==prior)result.Add(entry);
         }
-        return result;
+        // A set may also receive a dedicated poster in a later announcement.
+        // Prefer it for that set alone, preserving shared art for its siblings.
+        return result.GroupBy(e=>(e.title,e.category,e.start,e.end,e.outside))
+            .Select(g=>g.OrderBy(e=>e.image==null).ThenByDescending(dedicated.Contains).First()).ToList();
     }
 
     internal static (List<EventInfo>? Notices,List<EventInfo>? Banners) MergePlanetEvents(
@@ -98,10 +134,11 @@ internal sealed partial class PublicContent
             var matches=remaining.Where(e=>!e.outside&&e.category=="星海唤舟"&&e.title==pool.title&&
                 string.CompareOrdinal(e.end,pool.start)>0&&string.CompareOrdinal(pool.end,e.start)>0).ToArray();
             if(matches.Length==0){result.Add(pool);continue;}
-            var notice=matches[0];
             // Do not transfer artwork or times across reruns or discrepancies.
-            if(matches.Length!=1||notice.end!=pool.end||!(notice.start==pool.start||
-                notice.startNote=="公测开服后"&&notice.start[..10]==pool.start[..10]))continue;
+            var exact=matches.Where(e=>e.end==pool.end&&(e.start==pool.start||
+                e.startNote=="公测开服后"&&SameDay(e,pool))).Take(2).ToArray();
+            if(exact.Length!=1)continue;
+            var notice=exact[0];
             remaining.Remove(notice);
             result.Add(pool with {image=notice.image,link=notice.link});
         }

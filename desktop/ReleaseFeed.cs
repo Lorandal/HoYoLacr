@@ -35,7 +35,26 @@ internal sealed class ReleaseFeed(HttpMessageHandler? handler=null):IDisposable
     internal ReleaseFeed(HttpMessageHandler fixture,string publicKey):this(fixture??throw new ArgumentNullException(nameof(fixture)))
         =>key=publicKey;
 
-    internal Task<ReleaseIndex> Check(string preferred,CancellationToken ct)=>Index(null,preferred,ct);
+    internal async Task<ReleaseIndex> Check(string preferred,CancellationToken ct,Version? known=null)
+    {
+        var first=await Index(null,preferred,ct).ConfigureAwait(false);
+        // The two Beta branches and their caches may advance at different times.
+        // If the preferred mirror offered nothing new, consult the other once.
+        // A failure fallback has already visited both. Never race pinned tags.
+        var version=new Version(first.Version);
+        if(known==null||version>known||first.Source!=preferred)return first;
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(4));
+        try
+        {
+            var other=await FetchIndex(null,preferred=="gitlab"?"github":"gitlab",budget.Token).ConfigureAwait(false);
+            if(new Version(other.Version)>version)return other;
+        }
+        catch(Exception e) when(!ct.IsCancellationRequested&&e is HttpRequestException or
+            InvalidDataException or OperationCanceledException){}
+        ct.ThrowIfCancellationRequested();
+        return first;
+    }
 
     internal Task<ReleaseIndex> Read(string version,string preferred,CancellationToken ct)
     {
@@ -45,7 +64,12 @@ internal sealed class ReleaseFeed(HttpMessageHandler? handler=null):IDisposable
     }
 
     private Task<ReleaseIndex> Index(string? pinned,string preferred,CancellationToken ct)=>
-        Mirrors(preferred,async (source,token)=>{
+        Mirrors(preferred,(source,token)=>FetchIndex(pinned,source,token),ct);
+
+    private async Task<ReleaseIndex> FetchIndex(string? pinned,string source,CancellationToken token)
+    {
+        try
+        {
             string reference=pinned==null?"Beta":"Beta."+pinned;
             var url=source=="gitlab"?
                 $"https://gitlab.com/api/v4/projects/{Encoded}/repository/files/release.json/raw?ref={reference}":
@@ -58,7 +82,11 @@ internal sealed class ReleaseFeed(HttpMessageHandler? handler=null):IDisposable
             var result=Verify(buffer.ToArray(),source,pinned);
             timeout.Token.ThrowIfCancellationRequested();
             return result;
-        },ct);
+        }
+        // An interrupted response here is a network failure. Never apply this
+        // conversion to a disk error while writing an actual package.
+        catch(IOException error){throw new HttpRequestException(null,error);}
+    }
 
     internal Task<string> Download(ReleaseFile file,string preferred,string directory,IProgress<long>? progress,CancellationToken ct)
     {

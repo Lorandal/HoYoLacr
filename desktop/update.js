@@ -52,6 +52,22 @@
     const label=info.stage==='ready'?'可安装':info.stage==='available'?'有新版本':'';
     const account=document.querySelector('.pick.account'),face=account?.querySelector('.accountFace');
     const unread=label&&info.version&&seen!==info.version;
+    const tools=bar.querySelector('.tools');
+    if(tools){
+      let shortcut=tools.querySelector('.updateShortcut');
+      if(unread){
+        if(!shortcut){
+          shortcut=document.createElement('button');
+          shortcut.type='button';
+          shortcut.className='updateShortcut';
+          shortcut.dataset.do='viewUpdate';
+          tools.prepend(shortcut);
+        }
+        shortcut.textContent=info.stage==='ready'?'更新就绪':label;
+        shortcut.title='查看启动器更新（'+info.version+'）';
+        shortcut.setAttribute('aria-label',shortcut.textContent+'，'+shortcut.title);
+      }else shortcut?.remove();
+    }
     if(face){
       const dot=face.querySelector('.appUpdateDot');
       if(unread){

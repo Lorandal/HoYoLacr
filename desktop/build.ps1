@@ -48,6 +48,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Get-LauncherSourceFiles {
     $files = @(
+        Get-Item -LiteralPath (Join-Path $sourceRoot 'LICENSE')
         Get-ChildItem -File -LiteralPath $sourceRoot | Where-Object { $_.Extension -in '.js','.css' -or $_.Name -eq '打开启动器.html' }
         Get-ChildItem -File -LiteralPath (Join-Path $sourceRoot 'assets') | Where-Object { $_.Extension -in '.svg','.png','.jpg','.webp','.webm','.ttf','.otf','.json' }
         foreach ($relativePath in $componentInputs) { Get-Item -LiteralPath (Join-Path $PSScriptRoot $relativePath) }
